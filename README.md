@@ -11,6 +11,8 @@ npm run dev
 ```
 
 Open the printed address and choose or drop a `.mscz` file. The file stays in the browser.
+**Load example** opens `public/examples/Orange Hour.mscz` (composed by
+Mathias Illian for Atmungsaktiv).
 
 ## How it works
 

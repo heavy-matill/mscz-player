@@ -16,6 +16,7 @@ import "./styles.css";
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fileInput = element<HTMLInputElement>("file");
+const exampleButton = element<HTMLButtonElement>("example");
 const status = element("status");
 const title = element("title");
 const bar = element("bar");
@@ -66,6 +67,7 @@ async function open(file: File): Promise<void> {
   if (busy) return;
   busy = true;
   fileInput.disabled = true;
+  exampleButton.disabled = true;
   partSelect.disabled = true;
   try {
     // Empties the transport, so the previous score cannot be played while this one loads.
@@ -100,9 +102,31 @@ async function open(file: File): Promise<void> {
   } finally {
     busy = false;
     fileInput.disabled = false;
+    exampleButton.disabled = false;
     fileInput.value = "";
   }
 }
+
+async function openExample(): Promise<void> {
+  const name = "Orange Hour.mscz";
+  exampleButton.disabled = true;
+  try {
+    // Relative, so that it also works when the app is hosted in a subfolder.
+    const response = await fetch(`examples/${encodeURIComponent(name)}`);
+    if (!response.ok) throw new Error(`download failed (${response.status})`);
+    await open(new File([await response.blob()], name));
+  } catch (error) {
+    console.error(error);
+    report(`Could not load the example: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    exampleButton.disabled = busy;
+  }
+}
+
+exampleButton.addEventListener("click", () => {
+  unlockAudio();
+  void openExample();
+});
 
 fileInput.addEventListener("change", () => {
   unlockAudio();

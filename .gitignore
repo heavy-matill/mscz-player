@@ -1,4 +1,5 @@
 node_modules/
 dist/
 *.mscz
+!public/examples/*.mscz
 *.log
