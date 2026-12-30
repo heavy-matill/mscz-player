@@ -1,7 +1,5 @@
 import { Sequencer, WorkletSynthesizer } from "spessasynth_lib";
-import processorUrl from "spessasynth_lib/dist/spessasynth_processor.min.js?url";
 import type { PlaybackSource } from "stemmixer.js";
-import { SOUNDFONT_URL } from "./config.ts";
 import type { PreparedMidi } from "./midi.ts";
 
 /**
@@ -18,18 +16,22 @@ export class SynthSource {
   private startTimer: number | null = null;
   private context: AudioContext;
 
-  constructor(context: AudioContext) {
+  private urls: { soundfontUrl: string; processorUrl: string };
+
+  constructor(context: AudioContext, urls: { soundfontUrl: string; processorUrl: string }) {
     this.context = context;
+    this.urls = urls;
   }
 
   private async createSynth(onStep: (step: string) => void): Promise<void> {
     onStep("Loading instrument sounds (8 MB, first time only)…");
     const cache = "caches" in window ? await caches.open("mscz-player") : null;
-    let response = await cache?.match(SOUNDFONT_URL);
+    const { soundfontUrl, processorUrl } = this.urls;
+    let response = await cache?.match(soundfontUrl);
     if (!response) {
-      response = await fetch(SOUNDFONT_URL);
+      response = await fetch(soundfontUrl);
       if (!response.ok) throw new Error(`Soundfont download failed (${response.status})`);
-      await cache?.put(SOUNDFONT_URL, response.clone());
+      await cache?.put(soundfontUrl, response.clone());
     }
     const soundFont = await response.arrayBuffer();
     await this.context.audioWorklet.addModule(processorUrl);

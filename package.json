@@ -1,20 +1,49 @@
 {
   "name": "mscz-player",
   "version": "1.0.0",
-  "description": "Browser viewer and player for MuseScore .mscz files",
+  "description": "Embeddable browser viewer and player for MuseScore .mscz files, with metronome and count-in",
+  "keywords": ["musescore", "mscz", "sheet-music", "midi", "player", "metronome"],
+  "author": "Mathias Illian",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heavy-matill/mscz-player.git"
+  },
+  "homepage": "https://github.com/heavy-matill/mscz-player#readme",
+  "bugs": "https://github.com/heavy-matill/mscz-player/issues",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./styles.css": {
+      "types": "./lib/styles-css.d.ts",
+      "default": "./lib/mscz-player.css"
+    }
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
     "test": "node --test",
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json",
+    "prepack": "npm run build:lib",
     "preview": "vite preview"
   },
-  "license": "UNLICENSED",
-  "type": "module",
   "dependencies": {
     "opensheetmusicdisplay": "^3.0.0",
     "spessasynth_core": "^4.4.16",
-    "spessasynth_lib": "^4.4.13",
-    "stemmixer.js": "github:heavy-matill/StemMixer.js#master"
+    "spessasynth_lib": "4.4.13",
+    "stemmixer.js": "^1.0.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

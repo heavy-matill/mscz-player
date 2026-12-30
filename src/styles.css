@@ -1,24 +1,26 @@
-* {
+/* :where() keeps the specificity low, so that pages can override these. */
+:where(.mscz-player),
+:where(.mscz-player) * {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  height: 100dvh;
+.mscz-player {
+  height: 100%;
   display: flex;
   flex-direction: column;
   font: 14px system-ui, sans-serif;
   color: #1d232b;
   background: #eef0f3;
+  outline: none;
 }
 
-header {
+.mscz-player__header {
   padding: 8px 12px;
   background: #fff;
   border-bottom: 1px solid #d5d9df;
 }
 
-.row {
+.mscz-player__row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -26,12 +28,12 @@ header {
   padding: 4px 0;
 }
 
-h1 {
+.mscz-player h2 {
   margin: 0;
   font-size: 18px;
 }
 
-.open {
+.mscz-player__open {
   padding: 6px 12px;
   border-radius: 6px;
   background: #2457c5;
@@ -39,47 +41,47 @@ h1 {
   cursor: pointer;
 }
 
-.open:focus-within {
+.mscz-player__open:focus-within {
   outline: 2px solid #111;
 }
 
-.open input {
+.mscz-player__open input {
   position: absolute;
   width: 1px;
   height: 1px;
   opacity: 0;
 }
 
-button,
-select {
+:where(.mscz-player) button,
+:where(.mscz-player) select {
   font: inherit;
   padding: 4px 10px;
 }
 
-#player {
+.mscz-player__transport {
   padding: 4px 0;
 }
 
 /* A score has many more tracks than a stem mix, so lay them out in columns. */
-#player .sm-controls__panel {
+.mscz-player__transport .sm-controls__panel {
   width: min(44rem, 92vw);
   max-height: 70vh;
 }
 
-#player .sm-controls__tracks {
+.mscz-player__transport .sm-controls__tracks {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
   gap: 0 1rem;
 }
 
-main {
+.mscz-player__main {
   flex: 1;
   min-height: 0;
   display: flex;
   padding: 12px;
 }
 
-#score {
+.mscz-player__score {
   flex: 1;
   min-width: 0;
   position: relative;
@@ -91,22 +93,22 @@ main {
   border-radius: 6px;
 }
 
-#sheet {
+.mscz-player__sheet {
   cursor: pointer;
 }
 
-.measure-highlight,
-.playhead {
+.mscz-player .measure-highlight,
+.mscz-player .playhead {
   position: absolute;
   display: none;
   pointer-events: none;
 }
 
-.measure-highlight {
+.mscz-player .measure-highlight {
   background: rgb(36 87 197 / 0.12);
 }
 
-.playhead {
+.mscz-player .playhead {
   width: 2px;
   background: #2457c5;
 }

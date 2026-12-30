@@ -1,4 +1,3 @@
-import { WEBMSCORE_URL } from "./config.ts";
 import type { MeasureEvent } from "./timeline.ts";
 
 export interface Conversion {
@@ -21,9 +20,14 @@ interface WebMscore {
   load(format: "mscz", data: Uint8Array): Promise<Score>;
 }
 
-export async function convert(data: Uint8Array, onStep: (step: string) => void): Promise<Conversion> {
+export async function convert(
+  data: Uint8Array,
+  onStep: (step: string) => void,
+  engineUrl: string,
+): Promise<Conversion> {
   onStep("Loading MuseScore engine…");
-  const WebMscore = (await import(/* @vite-ignore */ WEBMSCORE_URL)).default as WebMscore;
+  // The comments stop bundlers from trying to resolve the URL at build time.
+  const WebMscore = (await import(/* @vite-ignore */ /* webpackIgnore: true */ engineUrl)).default as WebMscore;
   onStep("Reading score…");
   // Every load starts its own Web Worker.
   const score = await WebMscore.load("mscz", data);

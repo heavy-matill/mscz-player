@@ -21,6 +21,7 @@ export class ScoreView {
   private current = -1;
   private width = 0;
   private resizeTimer = 0;
+  private resizeObserver: ResizeObserver;
 
   constructor(private container: HTMLElement, private sheet: HTMLElement, onMeasureClick: (measure: number) => void) {
     this.osmd = new OpenSheetMusicDisplay(sheet, {
@@ -41,12 +42,18 @@ export class ScoreView {
       const box = this.boxes.find((b) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height);
       if (box) onMeasureClick(box.measure);
     });
-    new ResizeObserver(() => {
+    this.resizeObserver = new ResizeObserver(() => {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
         if (this.boxes.length && sheet.clientWidth !== this.width) this.render();
       }, 200);
-    }).observe(sheet);
+    });
+    this.resizeObserver.observe(sheet);
+  }
+
+  destroy(): void {
+    this.resizeObserver.disconnect();
+    window.clearTimeout(this.resizeTimer);
   }
 
   async load(musicXml: string): Promise<void> {

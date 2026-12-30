@@ -2,17 +2,44 @@
 
 Shows and plays MuseScore `.mscz` files in the browser. No server-side conversion and no derived files.
 
-`npm install` fetches [StemMixer.js](https://github.com/heavy-matill/StemMixer.js) from its `master`
-branch on GitHub. Run `npm update stemmixer.js` to pick up newer commits.
+## Use it in your page
 
-```powershell
+```bash
+npm install mscz-player
+```
+
+```ts
+import { mountMsczPlayer } from "mscz-player";
+import "mscz-player/styles.css";
+
+const player = mountMsczPlayer(document.getElementById("player")!); // the element sets the size
+
+// Optional: open a hosted score instead of letting the user choose one.
+const response = await fetch("/scores/song.mscz");
+await player.open(new File([await response.blob()], "song.mscz"));
+
+// Later: player.destroy();
+```
+
+The package is ESM-only, runs in the browser and is meant to be used with a bundler such as Vite.
+`webmscore` (about 17 MB), the soundfont (8 MB) and the synthesizer's audio worklet are loaded from
+public CDNs, so it needs an internet connection. To host them yourself, pass `webmscoreUrl`,
+`soundfontUrl` and `processorUrl` to `mountMsczPlayer`.
+
+Without your own audio gesture (a click or key press), browsers keep audio off until the user
+presses Play.
+
+## Run the demo
+
+```bash
 npm install
 npm run dev
 ```
 
 Open the printed address and choose or drop a `.mscz` file. The file stays in the browser.
 **Load example** opens `public/examples/Orange Hour.mscz` (composed by
-Mathias Illian for Atmungsaktiv).
+Mathias Illian for Atmungsaktiv). The score is not part of the npm package and the licence below
+does not cover it.
 
 ## How it works
 
@@ -26,25 +53,24 @@ Mathias Illian for Atmungsaktiv).
 Rehearsal marks show as markers on the timeline. The mix button next to the timeline opens volume,
 pan, mute and solo per part. The two-bar count-in applies while the metronome is on.
 
-webmscore (about 17 MB) and the soundfont (8 MB) are loaded from public CDNs, see `src/config.ts`.
-The app therefore needs an internet connection.
-
-## Using it with hosted scores
-
-Replace the file input with a download of the `.mscz` bytes and pass them to the same code.
-With Firebase Storage, the bucket needs a CORS rule for your site.
+With Firebase Storage or another host on a different origin, it needs a CORS rule for your site.
 
 ## Limits
 
 - webmscore is based on MuseScore 4.0. Files from newer versions open, but newer notation features may be lost.
 - Notation is drawn by OSMD, so it does not look exactly like MuseScore.
 - Sounds differ from MuseScore's own playback.
-- webmscore is GPL licensed. Check what that means before you publish the app for others.
 - Anyone who can download a `.mscz` file has the whole editable score.
 
 ## Commands
 
-```powershell
+```bash
 npm test
-npm run build
+npm run build      # demo app, into dist/
+npm run build:lib  # npm package, into lib/
 ```
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE), because it is built on the GPL-licensed webmscore. Pages that include
+this player have to comply with the GPL.
