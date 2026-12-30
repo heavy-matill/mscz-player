@@ -1,6 +1,6 @@
 {
   "name": "mscz-player",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Embeddable browser viewer and player for MuseScore .mscz files, with metronome and count-in",
   "keywords": [
     "musescore",
