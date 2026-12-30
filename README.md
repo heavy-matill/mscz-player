@@ -41,6 +41,13 @@ Open the printed address and choose or drop a `.mscz` file. The file stays in th
 Mathias Illian for Atmungsaktiv). The score is not part of the npm package and the licence below
 does not cover it.
 
+## Public demo
+
+[The workflow](.github/workflows/demo.yml) tests and builds every push and pull request. Pushes to
+`master` also publish the demo, including the example score, to GitHub Pages at
+<https://heavy-matill.github.io/mscz-player/>. This needs **Settings → Pages → Source** set to
+**GitHub Actions** once.
+
 ## How it works
 
 | Step | Tool |
