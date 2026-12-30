@@ -6,9 +6,30 @@ to open a score:
 | | [`.mscz` file](#use-it-in-your-page) | [MuseScore exports](#open-musescore-exports) |
 | --- | --- | --- |
 | Needs | only the score | MIDI, and a PDF with `.mpos` bar positions |
-| Sheets | drawn in the browser (or your [PDF sheets](#pdf-sheets)) | your PDFs, as MuseScore drew them |
+| Sheets | [drawn in the browser](#how-a-mscz-file-is-drawn) (or your [PDF sheets](#pdf-sheets)) | your PDFs, as MuseScore drew them |
 | Downloads webmscore (about 7 MB, 17 MB unpacked) | yes | only for the optional notation view |
 | [Loading time](#loading-time), first visit / later | about 12 s / 7 s | about 3 s / 1 s, sheet after 4 s / 2 s |
+
+### How a `.mscz` file is drawn
+
+The sheets take a detour, as the browser cannot draw a `.mscz` file directly:
+
+1. [webmscore](https://github.com/LibreScore/webmscore), MuseScore's engine compiled to WebAssembly,
+   opens the file and exports it as MusicXML. In the same pass it provides the MIDI for playback and
+   the timeline of the bars.
+2. [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (OSMD) draws the MusicXML.
+
+So the notation is OSMD's own engraving: layout, line breaks and some details differ from MuseScore,
+and what MusicXML or OSMD do not support is missing.
+
+webmscore is also based on **MuseScore 4.0** (webmscore 1.2.1). Files saved with newer versions
+open, but whatever was added to MuseScore since then may be missing or differ, both in the notation
+and in the playback, as both come from webmscore.
+
+[PDF sheets](#pdf-sheets) replace only the
+drawing; the `.mscz` is still converted for playback. To see exactly MuseScore's sheets and skip
+webmscore with its limitations, use [MuseScore exports](#open-musescore-exports), made with your own
+MuseScore version.
 
 ## Use it in your page
 
