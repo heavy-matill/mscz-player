@@ -1,3 +1,4 @@
+import type { Step } from "./progress.ts";
 import type { MeasureEvent } from "./timeline.ts";
 
 export interface Conversion {
@@ -22,21 +23,20 @@ interface WebMscore {
 
 export async function convert(
   data: Uint8Array,
-  onStep: (step: string) => void,
+  onStep: (step: Step) => void,
   engineUrl: string,
 ): Promise<Conversion> {
-  onStep("Loading MuseScore engine…");
+  onStep("score");
   // The comments stop bundlers from trying to resolve the URL at build time.
   const WebMscore = (await import(/* @vite-ignore */ /* webpackIgnore: true */ engineUrl)).default as WebMscore;
-  onStep("Reading score…");
   // Every load starts its own Web Worker.
   const score = await WebMscore.load("mscz", data);
   try {
     const metadata = await score.metadata();
-    onStep("Creating notation…");
+    onStep("notation");
     // MuseScore writes segno and coda in texts as music-font glyphs, which browser fonts lack.
     const musicXml = (await score.saveXml()).replaceAll("\uE047", "𝄋").replaceAll("\uE048", "𝄌");
-    onStep("Creating playback data…");
+    onStep("playback");
     const midi = await score.saveMidi(true, true);
     const { events } = await score.measurePositions();
     return {

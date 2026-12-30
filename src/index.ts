@@ -2,6 +2,7 @@ import { AudioMixer, mountStyledControls } from "stemmixer.js";
 import { PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_URL } from "./config.ts";
 import { convert } from "./convert.ts";
 import { prepareMidi } from "./midi.ts";
+import { expectedSeconds, LoadProgress, type Step } from "./progress.ts";
 import { ScoreView } from "./score-view.ts";
 import { SynthSource } from "./synth-source.ts";
 import {
@@ -30,12 +31,39 @@ export interface MsczPlayer {
   destroy(): void;
 }
 
+const STEP_LABELS: Record<Step, string> = {
+  score: "Reading score…",
+  notation: "Creating notation…",
+  playback: "Creating playback data…",
+  sounds: "Loading instrument sounds…",
+  drawing: "Drawing notation…",
+};
+// Set once webmscore was downloaded, after which the browser normally has it cached.
+const ENGINE_KEY = "mscz-player:engine";
+
+function engineWasLoaded(url: string): boolean {
+  try {
+    return localStorage.getItem(ENGINE_KEY) === url;
+  } catch {
+    return false;
+  }
+}
+
+function rememberEngine(url: string): void {
+  try {
+    localStorage.setItem(ENGINE_KEY, url);
+  } catch {
+    // Storage can be blocked; only the progress estimate suffers.
+  }
+}
+
 const TEMPLATE = `
   <div class="mscz-player__header">
     <div class="mscz-player__row">
       <label class="mscz-player__open">Open .mscz<input type="file" accept=".mscz" /></label>
       <h2>MSCZ Player</h2>
       <span role="status">Choose or drop a MuseScore file. It stays in your browser.</span>
+      <span class="mscz-player__loading" hidden><progress max="100" aria-label="Loading score"></progress> <span></span></span>
     </div>
     <div class="mscz-player__transport"></div>
     <div class="mscz-player__row">
@@ -96,6 +124,16 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   let busy = false;
   let destroyed = false;
   let frameRequest = 0;
+  let progress: LoadProgress | null = null;
+  const loading = element(".mscz-player__loading");
+
+  function showProgress(): void {
+    loading.hidden = !progress;
+    if (!progress) return;
+    const percent = progress.percent;
+    loading.querySelector("progress")!.value = percent;
+    loading.querySelector("span")!.textContent = `${percent}%`;
+  }
 
   const ready = () => !busy && mixer.snapshot().duration > 0;
   const view = new ScoreView(element(".mscz-player__score"), element(".mscz-player__sheet"), (measure) => {
@@ -121,11 +159,19 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       await mixer.load([]);
       if (!file.name.toLowerCase().endsWith(".mscz")) throw new Error("Please choose a .mscz file");
       const data = new Uint8Array(await file.arrayBuffer());
-      const score = await convert(data, report, options.webmscoreUrl ?? WEBMSCORE_URL);
+      const engineUrl = options.webmscoreUrl ?? WEBMSCORE_URL;
+      progress = new LoadProgress(expectedSeconds(engineWasLoaded(engineUrl), await synth.soundsState()));
+      const step = (next: Step) => {
+        progress?.start(next);
+        report(STEP_LABELS[next]);
+        showProgress();
+      };
+      const score = await convert(data, step, engineUrl);
+      rememberEngine(engineUrl);
       const midi = prepareMidi(score.midi.slice().buffer, score.partNames);
-      const source = await synth.load(midi, report);
+      const source = await synth.load(midi, step, (fraction) => progress?.setFraction(fraction));
       if (destroyed) return;
-      report("Drawing notation…");
+      step("drawing");
       measures = alignToTempos(score.measures, midi.tempos);
       const { marks, signatures } = readScore(score.musicXml);
       await view.load(score.musicXml);
@@ -154,6 +200,8 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       throw error;
     } finally {
       busy = false;
+      progress = null;
+      showProgress();
       fileInput.disabled = false;
       fileInput.value = "";
     }
@@ -187,6 +235,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
 
   // A frame loop rather than a mixer subscription, so the cursor also returns after re-rendering.
   function frame(): void {
+    if (progress) showProgress();
     if (ready()) {
       const { playTime, duration, playing } = mixer.snapshot();
       const played = measureAt(measures, playTime, duration);

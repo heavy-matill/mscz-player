@@ -60,6 +60,8 @@ does not cover it.
 Rehearsal marks show as markers on the timeline. The mix button next to the timeline opens volume,
 pan, mute and solo per part. The two-bar count-in applies while the metronome is on.
 
+While a score loads, a progress bar shows the estimated percentage.
+
 With Firebase Storage or another host on a different origin, it needs a CORS rule for your site.
 
 ## Limits

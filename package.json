@@ -1,8 +1,15 @@
 {
   "name": "mscz-player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Embeddable browser viewer and player for MuseScore .mscz files, with metronome and count-in",
-  "keywords": ["musescore", "mscz", "sheet-music", "midi", "player", "metronome"],
+  "keywords": [
+    "musescore",
+    "mscz",
+    "sheet-music",
+    "midi",
+    "player",
+    "metronome"
+  ],
   "author": "Mathias Illian",
   "license": "GPL-3.0-or-later",
   "repository": {
