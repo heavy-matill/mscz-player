@@ -1,0 +1,23 @@
+{
+  "name": "mscz-player",
+  "version": "1.0.0",
+  "description": "Browser viewer and player for MuseScore .mscz files",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "opensheetmusicdisplay": "^3.0.0",
+    "spessasynth_core": "^4.4.16",
+    "spessasynth_lib": "^4.4.13",
+    "stemmixer.js": "file:../StemMixer.js"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6"
+  }
+}
