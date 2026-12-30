@@ -1,18 +1,24 @@
 import { AudioMixer, mountStyledControls } from "stemmixer.js";
-import { PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_URL } from "./config.ts";
-import { convert } from "./convert.ts";
-import { prepareMidi } from "./midi.ts";
+import { PDF_WORKER_URL, PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_URL } from "./config.ts";
+import { convert, toMusicXml } from "./convert.ts";
+import { findPart, fromFiles, type ScoreExport } from "./export-files.ts";
+import { prepareMidi, type PreparedMidi } from "./midi.ts";
+import { download, PdfView, readPositions, type PdfSheet } from "./pdf-view.ts";
 import { expectedSeconds, LoadProgress, type Step } from "./progress.ts";
 import { ScoreView } from "./score-view.ts";
 import { SynthSource } from "./synth-source.ts";
 import {
   alignToTempos,
+  marksByMeasure,
   measureAt,
   measureStart,
   rehearsalMarkers,
+  signaturesByMeasure,
   timeSignatureMap,
   type MeasureEvent,
 } from "./timeline.ts";
+
+export type { PdfSheet, ScoreExport };
 
 /** Where the large files come from. Set these to host them yourself instead of using public CDNs. */
 export interface MsczPlayerOptions {
@@ -22,11 +28,16 @@ export interface MsczPlayerOptions {
   soundfontUrl?: string;
   /** `spessasynth_processor.min.js` of the installed spessasynth_lib version. */
   processorUrl?: string;
+  /** `pdf.worker.min.mjs` of the installed pdfjs-dist version, only used for PDF sheets. */
+  pdfWorkerUrl?: string;
 }
 
 export interface MsczPlayer {
-  /** Loads a score. Rejects if it cannot be opened or another one is still loading. */
-  open(file: File): Promise<void>;
+  /**
+   * Loads a `.mscz` file, or MuseScore's exports of a score. Rejects if it cannot be opened or
+   * another one is still loading. `options.sheets` is only used with a `.mscz` file.
+   */
+  open(source: File | ScoreExport, options?: { sheets?: PdfSheet[] }): Promise<void>;
   /** Stops playback and removes the player. */
   destroy(): void;
 }
@@ -60,21 +71,23 @@ function rememberEngine(url: string): void {
 const TEMPLATE = `
   <div class="mscz-player__header">
     <div class="mscz-player__row">
-      <label class="mscz-player__open">Open .mscz<input type="file" accept=".mscz" /></label>
+      <label class="mscz-player__open">Open score<input type="file" accept=".mscz,.mid,.midi,.mpos,.pdf" multiple /></label>
       <h2>MSCZ Player</h2>
-      <span role="status">Choose or drop a MuseScore file. It stays in your browser.</span>
+      <span role="status">Choose or drop a .mscz file, or MIDI, .mpos and PDF exports. They stay in your browser.</span>
       <span class="mscz-player__loading" hidden><progress max="100" aria-label="Loading score"></progress> <span></span></span>
     </div>
     <div class="mscz-player__transport"></div>
     <div class="mscz-player__row">
       <label>Show <select disabled></select></label>
+      <label class="mscz-player__pdf-toggle" hidden><input type="checkbox" checked /> PDF sheets</label>
       <label>Tempo <input class="mscz-player__tempo" type="range" min="50" max="150" step="5" value="100" /> <span class="mscz-player__tempo-value">100%</span></label>
       <label><input class="mscz-player__follow" type="checkbox" checked /> Follow</label>
       <span class="mscz-player__bar"></span>
     </div>
   </div>
   <div class="mscz-player__main">
-    <div class="mscz-player__score"><div class="mscz-player__sheet"></div></div>
+    <div class="mscz-player__score mscz-player__notation"><div class="mscz-player__sheet"></div></div>
+    <div class="mscz-player__score mscz-player__pdf mscz-player__inactive"></div>
   </div>`;
 
 function readScore(musicXml: string) {
@@ -92,7 +105,7 @@ function readScore(musicXml: string) {
     if (beats && beatType) signature = `${beats.split("+").reduce((sum, beat) => sum + Number(beat), 0)}/${beatType}`;
     return signature;
   });
-  return { marks, signatures };
+  return { marks, signatures, partCount: score.querySelectorAll("part-list > score-part").length };
 }
 
 /** Adds a player to `host`, which determines its size. */
@@ -136,67 +149,199 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   }
 
   const ready = () => !busy && mixer.snapshot().duration > 0;
-  const view = new ScoreView(element(".mscz-player__score"), element(".mscz-player__sheet"), (measure) => {
-    const start = measureStart(measures, measure, mixer.snapshot().playTime);
+  const seekToBar = (events: MeasureEvent[], bar: number) => {
+    const start = measureStart(events, bar, mixer.snapshot().playTime);
     if (ready() && start !== null) mixer.seek(start);
-  });
+  };
+  const notation = element(".mscz-player__notation");
+  const view = new ScoreView(notation, element(".mscz-player__sheet"), (measure) => seekToBar(measures, measure));
+  const pdfPane = element(".mscz-player__pdf");
+  const pdfView = new PdfView(pdfPane, options.pdfWorkerUrl ?? PDF_WORKER_URL, seekToBar);
+  const pdfToggle = element(".mscz-player__pdf-toggle");
+  const pdfCheckbox = pdfToggle.querySelector("input")!;
+  let sheets: PdfSheet[] = [];
+  let tempos: Record<number, number> = {};
+  let partNames: string[] = [];
+  let shownSheet: PdfSheet | undefined;
+  let hasNotation = true;
+  // Set for exported scores until their .mscz was converted for the notation view.
+  let pendingNotation: { score: string | Blob; musicXml?: Promise<string> } | null = null;
 
   const report = (message: string) => (status.textContent = message);
+  const readyMessage = "Ready. Click a bar to jump there.";
+
+  const selectedPart = () => (partSelect.value === "all" ? null : Number(partSelect.value));
+
+  const sheetFor = (selected: number | null) =>
+    sheets.find((sheet) =>
+      selected === null
+        ? sheet.part === undefined
+        : sheet.part !== undefined && findPart(sheet.part, partNames) === selected,
+    );
+
+  async function showNotation(selected: number | null): Promise<void> {
+    const pending = pendingNotation;
+    if (!pending) return view.show(selected);
+    report(STEP_LABELS.notation);
+    pending.musicXml ??= download(pending.score).then((data) =>
+      toMusicXml(new Uint8Array(data), options.webmscoreUrl ?? WEBMSCORE_URL),
+    );
+    const musicXml = await pending.musicXml.catch((error) => {
+      pending.musicXml = undefined;
+      throw error;
+    });
+    // Another score was opened, or another call was first.
+    if (pending !== pendingNotation) return;
+    pendingNotation = null;
+    view.load(musicXml);
+    report(readyMessage);
+    if (!notation.classList.contains("mscz-player__inactive")) await view.show(selectedPart());
+  }
+
+  /** Draws the PDF of the selected part if wanted and available, else the notation. */
+  async function showSheet(): Promise<void> {
+    const selected = selectedPart();
+    // Without the notation, parts without their own PDF show the full score.
+    const sheet = sheetFor(selected) ?? (hasNotation ? undefined : sheetFor(null));
+    pdfToggle.hidden = !sheets.length || !hasNotation;
+    pdfCheckbox.disabled = !sheet;
+    const active = !!sheet && (pdfCheckbox.checked || !hasNotation);
+    pdfPane.classList.toggle("mscz-player__inactive", !active);
+    notation.classList.toggle("mscz-player__inactive", active);
+    if (!active) return showNotation(selected);
+    view.hide();
+    // Not awaited: browsers pause PDF drawing in background tabs, which must not stall loading.
+    if (sheet !== shownSheet) void showPdf(sheet);
+  }
+
+  async function showPdf(sheet: PdfSheet): Promise<void> {
+    shownSheet = sheet;
+    try {
+      await pdfView.show(sheet, tempos);
+    } catch (error) {
+      console.error(error);
+      if (shownSheet !== sheet) return;
+      pdfCheckbox.checked = false;
+      shownSheet = undefined;
+      report(`Could not show the PDF: ${error instanceof Error ? error.message : String(error)}`);
+      showFromUser();
+    }
+  }
+
+  function showFromUser(): void {
+    showSheet().catch((error) => {
+      console.error(error);
+      report(`Could not draw the notation: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  function clearSheets(): void {
+    sheets = [];
+    shownSheet = undefined;
+    pendingNotation = null;
+    hasNotation = true;
+    pdfView.clear();
+    view.load(null);
+    pdfToggle.hidden = true;
+  }
 
   /** Must run during a user gesture so that the browser allows audio. */
   function unlockAudio(): void {
     if (mixer.context.state === "suspended") void mixer.context.resume();
   }
 
-  async function open(file: File): Promise<void> {
+  async function open(source: File | ScoreExport, openOptions: { sheets?: PdfSheet[] } = {}): Promise<void> {
     if (destroyed) throw new Error("The player was destroyed");
     if (busy) throw new Error("Another score is still loading");
     busy = true;
     fileInput.disabled = true;
     partSelect.disabled = true;
+    const exported = source instanceof File ? null : source;
+    const midiName = exported && (exported.midi instanceof File ? exported.midi.name : exported.midi);
+    const fileName =
+      source instanceof File ? source.name : typeof midiName === "string" ? midiName.split("/").at(-1)! : "score";
+    const fallbackTitle = exported?.title ?? decodeURIComponent(fileName).replace(/\.(mscz|midi?)$/i, "");
     try {
       // Empties the transport, so the previous score cannot be played while this one loads.
       await mixer.load([]);
-      if (!file.name.toLowerCase().endsWith(".mscz")) throw new Error("Please choose a .mscz file");
-      const data = new Uint8Array(await file.arrayBuffer());
+      clearSheets();
+      const fullSheet = exported?.sheets.find((sheet) => sheet.part === undefined);
+      if (exported && !fullSheet) throw new Error("The PDF and .mpos of the full score are missing");
+      if (source instanceof File && !source.name.toLowerCase().endsWith(".mscz")) {
+        throw new Error("Please choose a .mscz file");
+      }
       const engineUrl = options.webmscoreUrl ?? WEBMSCORE_URL;
-      progress = new LoadProgress(expectedSeconds(engineWasLoaded(engineUrl), await synth.soundsState()));
+      const expected = expectedSeconds(engineWasLoaded(engineUrl), await synth.soundsState());
+      progress = new LoadProgress(exported ? { ...expected, score: 0, notation: 0, playback: 0.5 } : expected);
       const step = (next: Step) => {
         progress?.start(next);
         report(STEP_LABELS[next]);
         showProgress();
       };
-      const score = await convert(data, step, engineUrl);
-      rememberEngine(engineUrl);
-      const midi = prepareMidi(score.midi.slice().buffer, score.partNames);
-      const source = await synth.load(midi, step, (fraction) => progress?.setFraction(fraction));
+
+      let midi: PreparedMidi;
+      let finishLoading: () => { signatures: string[]; marks: { measure: number; name: string }[] };
+      let name = fallbackTitle;
+      let partCount: number;
+      if (source instanceof File) {
+        const score = await convert(new Uint8Array(await source.arrayBuffer()), step, engineUrl);
+        rememberEngine(engineUrl);
+        midi = prepareMidi(score.midi.slice().buffer, score.partNames);
+        const { marks, signatures, ...written } = readScore(score.musicXml);
+        partCount = written.partCount;
+        name = score.title || fallbackTitle;
+        finishLoading = () => {
+          measures = alignToTempos(score.measures, midi.tempos);
+          view.load(score.musicXml);
+          return { signatures, marks };
+        };
+      } else {
+        step("playback");
+        const [midiData, positions] = await Promise.all([download(exported!.midi), download(fullSheet!.positions)]);
+        midi = prepareMidi(midiData, []);
+        const { events } = readPositions(new TextDecoder().decode(positions));
+        partCount = midi.partNames.length;
+        finishLoading = () => {
+          measures = alignToTempos(events, midi.tempos);
+          hasNotation = exported!.score !== undefined;
+          pendingNotation = hasNotation ? { score: exported!.score! } : null;
+          return {
+            signatures: signaturesByMeasure(midi.timeSignatures, measures),
+            marks: marksByMeasure(midi.markers, measures),
+          };
+        };
+      }
+
+      const playback = await synth.load(midi, step, (fraction) => progress?.setFraction(fraction));
       if (destroyed) return;
       step("drawing");
-      measures = alignToTempos(score.measures, midi.tempos);
-      const { marks, signatures } = readScore(score.musicXml);
-      await view.load(score.musicXml);
-      if (destroyed) return;
+      const { signatures, marks } = finishLoading();
 
-      const name = score.title || file.name.replace(/\.mscz$/i, "");
       title.textContent = name;
       partSelect.replaceChildren(
-        ...midi.partNames.slice(0, view.partCount).map((part, index) => new Option(part, String(index))),
+        ...midi.partNames.slice(0, partCount).map((part, index) => new Option(part, String(index))),
         new Option("All parts", "all"),
       );
-      view.showPart(0);
-      mixer.loadSource(source, name, {
+      tempos = midi.tempos;
+      partNames = midi.partNames;
+      sheets = exported?.sheets ?? openOptions.sheets ?? [];
+      // Starts with the full score rather than converting the .mscz for a part without a PDF.
+      if (exported && !sheetFor(0)) partSelect.value = "all";
+      await showSheet();
+      if (destroyed) return;
+      mixer.loadSource(playback, name, {
         tempos: midi.tempos,
         timeSignatures: timeSignatureMap(signatures, measures, midi.tempos),
         markers: rehearsalMarkers(marks, measures),
       });
       mixer.setPlaybackRate(Number(tempo.value) / 100);
       partSelect.disabled = false;
-      report("Ready. Click a bar to jump there.");
+      report(readyMessage);
       // So that the space bar starts playback.
       if (root.contains(document.activeElement)) root.focus({ preventScroll: true });
     } catch (error) {
       console.error(error);
-      report(`Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+      report(`Could not open ${fileName}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     } finally {
       busy = false;
@@ -207,24 +352,32 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
     }
   }
 
-  // Failures are already shown in the status line.
-  const openFromUser = (file: File | undefined) => {
+  // Failures of `open` are already shown in the status line.
+  const openFromUser = (files: File[]) => {
     unlockAudio();
-    if (file && !busy) void open(file).catch(() => {});
+    if (!files.length || busy) return;
+    try {
+      // A single file other than MIDI goes to `open` as it is, which reports anything but .mscz.
+      const single = files.length === 1 && !/\.midi?$/i.test(files[0].name);
+      const { source, sheets } = single ? { source: files[0], sheets: [] } : fromFiles(files);
+      void open(source, { sheets }).catch(() => {});
+    } catch (error) {
+      report(error instanceof Error ? error.message : String(error));
+      fileInput.value = "";
+    }
   };
 
-  fileInput.addEventListener("change", () => openFromUser(fileInput.files?.[0]));
+  fileInput.addEventListener("change", () => openFromUser([...(fileInput.files ?? [])]));
   root.addEventListener("pointerdown", unlockAudio);
   root.addEventListener("dragover", (event) => event.preventDefault());
   root.addEventListener("drop", (event) => {
     event.preventDefault();
-    openFromUser(event.dataTransfer?.files[0]);
+    openFromUser([...(event.dataTransfer?.files ?? [])]);
   });
   tempo.addEventListener("input", () => (tempoValue.textContent = `${tempo.value}%`));
   tempo.addEventListener("change", () => mixer.setPlaybackRate(Number(tempo.value) / 100));
-  partSelect.addEventListener("change", () => {
-    view.showPart(partSelect.value === "all" ? null : Number(partSelect.value));
-  });
+  partSelect.addEventListener("change", showFromUser);
+  pdfCheckbox.addEventListener("change", showFromUser);
   root.addEventListener("keydown", (event) => {
     if (event.code !== "Space" || !ready() || event.target !== root) return;
     event.preventDefault();
@@ -241,6 +394,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       const played = measureAt(measures, playTime, duration);
       bar.textContent = `Bar ${(played?.measure ?? 0) + 1}`;
       if (played) view.moveCursor(played.measure, played.fraction, follow.checked && playing);
+      pdfView.moveCursor(playTime, duration, follow.checked && playing);
     }
     frameRequest = requestAnimationFrame(frame);
   }
@@ -253,6 +407,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       destroyed = true;
       cancelAnimationFrame(frameRequest);
       view.destroy();
+      pdfView.destroy();
       unmountControls();
       mixer.destroy();
       root.remove();

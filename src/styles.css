@@ -77,13 +77,13 @@
 .mscz-player__main {
   flex: 1;
   min-height: 0;
-  display: flex;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   padding: 12px;
 }
 
 .mscz-player__score {
-  flex: 1;
-  min-width: 0;
+  grid-area: 1 / 1;
   position: relative;
   overflow: auto;
   /* Keeps the width stable, so notation is not drawn wider than the space left beside the scrollbar. */
@@ -93,8 +93,20 @@
   border-radius: 6px;
 }
 
-.mscz-player__sheet {
+.mscz-player__sheet,
+.mscz-player__pages canvas {
   cursor: pointer;
+}
+
+/* Not display: none, so that the hidden view keeps its width and can still be drawn. */
+.mscz-player__inactive {
+  visibility: hidden;
+}
+
+.mscz-player__pages canvas {
+  display: block;
+  margin-bottom: 12px;
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.3);
 }
 
 .mscz-player .measure-highlight,

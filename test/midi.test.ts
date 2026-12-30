@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BasicMIDI, IndexedByteArray, MIDIMessage, MIDITrack } from "spessasynth_core";
+import { findPart, fromFiles } from "../src/export-files.ts";
 import { groupTracks, prepareMidi } from "../src/midi.ts";
-import { alignToTempos, measureAt, measureStart, rehearsalMarkers, timeSignatureMap } from "../src/timeline.ts";
+import {
+  alignToTempos,
+  marksByMeasure,
+  measureAt,
+  measureStart,
+  rehearsalMarkers,
+  signaturesByMeasure,
+  timeSignatureMap,
+} from "../src/timeline.ts";
 
 test("rehearsal marks become markers at the first pass of their measure", () => {
   const events = [{ elid: 0, position: 0 }, { elid: 1, position: 2000 }, { elid: 0, position: 4000 }, { elid: 1, position: 6000 }];
@@ -31,6 +40,50 @@ function file(tracks: { name: string; port: number; channel: number }[]): ArrayB
   });
   return midi.writeMIDI();
 }
+
+test("MuseScore's MIDI export provides names, signatures and rehearsal marks", () => {
+  const midi = new BasicMIDI();
+  midi.timeDivision = 480;
+  const track = new MIDITrack();
+  track.events = [
+    message(0, 0x03, ...Buffer.from("Trumpet in B♭")),
+    message(0, 0x51, 0x07, 0xa1, 0x20),
+    message(0, 0x58, 4, 2, 24, 8),
+    message(960, 0x51, 0x0f, 0x42, 0x40),
+    message(960, 0x06, ...Buffer.from("A\0")),
+    message(1440, 0x58, 3, 2, 24, 8),
+    message(1440, 0x90, 60, 100),
+    message(1920, 0x80, 60, 0),
+    message(1920, 0x2f),
+  ];
+  midi.tracks = [track];
+
+  const prepared = prepareMidi(midi.writeMIDI(), []);
+  assert.deepEqual(prepared.partNames, ["Trumpet in B♭"]);
+  assert.deepEqual(prepared.markers, [{ time: 1, name: "A" }]);
+  assert.deepEqual(prepared.timeSignatures, [{ time: 0, signature: "4/4" }, { time: 2, signature: "3/4" }]);
+});
+
+test("a pickup gets the meter of the following bar, and repeated marks are dropped", () => {
+  // A one-beat pickup, then two bars which are repeated.
+  const events = [0, 1, 2, 1, 2].map((elid, index) => ({ elid, position: index ? index * 2000 - 1500 : 0 }));
+  const changes = [{ time: 0, signature: "1/4" }, { time: 0.5, signature: "4/4" }];
+  assert.deepEqual(signaturesByMeasure(changes, events), ["4/4", "4/4", "4/4"]);
+  const markers = [{ time: 0.5, name: "A" }, { time: 4.5, name: "A" }];
+  assert.deepEqual(marksByMeasure(markers, events), [{ measure: 1, name: "A" }]);
+});
+
+test("chosen files are matched to the full score and the parts by name", () => {
+  const files = (...names: string[]) => names.map((name) => new File([], name));
+  const { source, sheets } = fromFiles(
+    files("Song.mid", "Song.pdf", "Song.mpos", "Song - Tuba.pdf", "Song - Tuba.mpos"),
+  );
+  assert.ok(!(source instanceof File));
+  assert.deepEqual(sheets.map((sheet) => sheet.part), [undefined, "Tuba"]);
+  assert.throws(() => fromFiles(files("Song.mid", "Song.pdf")), /Song\.mpos is missing/);
+  assert.equal(findPart("tuba", ["Alto Saxophone", "B♭ Contrabass Tuba"]), 1);
+  assert.equal(findPart("Saxophone", ["Alto Saxophone", "Tenor Saxophone"]), -1);
+});
 
 test("staves of one part are grouped", () => {
   assert.deepEqual(groupTracks(["Flute", "Piano", "Piano"], ["Flute", "Keys"]), {

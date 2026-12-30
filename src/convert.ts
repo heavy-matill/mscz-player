@@ -21,21 +21,38 @@ interface WebMscore {
   load(format: "mscz", data: Uint8Array): Promise<Score>;
 }
 
+async function load(data: Uint8Array, engineUrl: string): Promise<Score> {
+  // The comments stop bundlers from trying to resolve the URL at build time.
+  const WebMscore = (await import(/* @vite-ignore */ /* webpackIgnore: true */ engineUrl)).default as WebMscore;
+  // Every load starts its own Web Worker.
+  return WebMscore.load("mscz", data);
+}
+
+// MuseScore writes segno and coda in texts as music-font glyphs, which browser fonts lack.
+const saveMusicXml = async (score: Score) =>
+  (await score.saveXml()).replaceAll("\uE047", "𝄋").replaceAll("\uE048", "𝄌");
+
+/** Only what the notation view needs, for scores that are played from MuseScore's exports. */
+export async function toMusicXml(data: Uint8Array, engineUrl: string): Promise<string> {
+  const score = await load(data, engineUrl);
+  try {
+    return await saveMusicXml(score);
+  } finally {
+    score.destroy(false);
+  }
+}
+
 export async function convert(
   data: Uint8Array,
   onStep: (step: Step) => void,
   engineUrl: string,
 ): Promise<Conversion> {
   onStep("score");
-  // The comments stop bundlers from trying to resolve the URL at build time.
-  const WebMscore = (await import(/* @vite-ignore */ /* webpackIgnore: true */ engineUrl)).default as WebMscore;
-  // Every load starts its own Web Worker.
-  const score = await WebMscore.load("mscz", data);
+  const score = await load(data, engineUrl);
   try {
     const metadata = await score.metadata();
     onStep("notation");
-    // MuseScore writes segno and coda in texts as music-font glyphs, which browser fonts lack.
-    const musicXml = (await score.saveXml()).replaceAll("\uE047", "𝄋").replaceAll("\uE048", "𝄌");
+    const musicXml = await saveMusicXml(score);
     onStep("playback");
     const midi = await score.saveMidi(true, true);
     const { events } = await score.measurePositions();

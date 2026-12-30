@@ -11,14 +11,34 @@ exampleButton.type = "button";
 exampleButton.textContent = "Load example";
 host.querySelector(".mscz-player__open")!.after(exampleButton);
 
+const PARTS = [
+  "Alto Saxophone",
+  "Tenor Saxophone",
+  "Trumpet in B♭",
+  "Trombone",
+  "Baritone Saxophone",
+  "Tuba",
+  "Drumset",
+];
+
+// Relative, so that it also works when the app is hosted in a subfolder.
+const exampleUrl = (name: string) => `examples/${encodeURIComponent(name)}`;
+
+function exampleSheet(part?: string) {
+  const name = part ? `Orange Hour - ${part}` : "Orange Hour";
+  return { part, pdf: exampleUrl(`${name}.pdf`), positions: exampleUrl(`${name}.mpos`) };
+}
+
 async function openExample(): Promise<void> {
-  const name = "Orange Hour.mscz";
   exampleButton.disabled = true;
   try {
-    // Relative, so that it also works when the app is hosted in a subfolder.
-    const response = await fetch(`examples/${encodeURIComponent(name)}`);
-    if (!response.ok) throw new Error(`Example download failed (${response.status})`);
-    await player.open(new File([await response.blob()], name));
+    // Played from MuseScore's exports; the .mscz is only downloaded and converted for the notation view.
+    await player.open({
+      title: "Orange Hour",
+      midi: exampleUrl("Orange Hour.mid"),
+      score: exampleUrl("Orange Hour.mscz"),
+      sheets: [undefined, ...PARTS].map(exampleSheet),
+    });
   } catch (error) {
     console.error(error);
   } finally {

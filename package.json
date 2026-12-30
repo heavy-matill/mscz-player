@@ -33,6 +33,7 @@
   },
   "files": [
     "lib",
+    "scripts",
     "src"
   ],
   "sideEffects": [
@@ -48,6 +49,7 @@
   },
   "dependencies": {
     "opensheetmusicdisplay": "^3.0.0",
+    "pdfjs-dist": "6.5.438",
     "spessasynth_core": "^4.4.16",
     "spessasynth_lib": "4.4.13",
     "stemmixer.js": "^1.0.0"

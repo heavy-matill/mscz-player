@@ -1,4 +1,4 @@
-import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
+import type { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 
 interface Box {
   measure: number;
@@ -14,7 +14,12 @@ const STAFF_HEIGHT = 4;
 const PADDING = 1.5;
 
 export class ScoreView {
-  private osmd: OpenSheetMusicDisplay;
+  private osmd: OpenSheetMusicDisplay | null = null;
+  private musicXml: string | null = null;
+  private drawn: { musicXml: string; part: number | null } | null = null;
+  private part: number | null = 0;
+  private active = false;
+  private queue: Promise<void> = Promise.resolve();
   private boxes: Box[] = [];
   private highlight = document.createElement("div");
   private playhead = document.createElement("div");
@@ -24,14 +29,6 @@ export class ScoreView {
   private resizeObserver: ResizeObserver;
 
   constructor(private container: HTMLElement, private sheet: HTMLElement, onMeasureClick: (measure: number) => void) {
-    this.osmd = new OpenSheetMusicDisplay(sheet, {
-      autoResize: false,
-      backend: "svg",
-      drawingParameters: "compacttight",
-      autoGenerateMultipleRestMeasuresFromRestMeasures: false,
-    });
-    // Collapsed rests would break the one-to-one mapping to the playback timeline.
-    this.osmd.EngravingRules.RenderMultipleRestMeasures = false;
     this.highlight.className = "measure-highlight";
     this.playhead.className = "playhead";
     container.append(this.highlight, this.playhead);
@@ -45,7 +42,7 @@ export class ScoreView {
     this.resizeObserver = new ResizeObserver(() => {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
-        if (this.boxes.length && sheet.clientWidth !== this.width) this.render();
+        if (this.active && this.boxes.length && sheet.clientWidth !== this.width) this.render();
       }, 200);
     });
     this.resizeObserver.observe(sheet);
@@ -54,30 +51,69 @@ export class ScoreView {
   destroy(): void {
     this.resizeObserver.disconnect();
     window.clearTimeout(this.resizeTimer);
+    this.load(null);
   }
 
-  async load(musicXml: string): Promise<void> {
+  /** Sets the score, which is only drawn by `show`. */
+  load(musicXml: string | null): void {
+    this.musicXml = musicXml;
+    this.drawn = null;
     this.boxes = [];
+    this.sheet.replaceChildren();
+    this.osmd = null;
     this.hideCursor();
-    await this.osmd.load(musicXml);
   }
 
-  get partCount(): number {
-    return this.osmd.Sheet.Instruments.length;
+  /** Draws one part, or every part for `null`. The renderer is downloaded on first use. */
+  show(part: number | null): Promise<void> {
+    this.active = true;
+    this.part = part;
+    const next = this.queue.then(() => this.draw());
+    this.queue = next.catch(() => {});
+    return next;
   }
 
-  /** Shows one part, or every part for `null`. */
-  showPart(part: number | null): void {
-    this.osmd.Sheet.Instruments.forEach((instrument, index) => (instrument.Visible = part === null || index === part));
+  /** Stops redrawing while the notation is not visible. */
+  hide(): void {
+    this.active = false;
+  }
+
+  private async draw(): Promise<void> {
+    const musicXml = this.musicXml;
+    if (!this.active || musicXml === null) return;
+    const { OpenSheetMusicDisplay } = await import("opensheetmusicdisplay");
+    if (musicXml !== this.musicXml) return;
+    if (this.drawn?.musicXml !== musicXml) {
+      this.sheet.replaceChildren();
+      const osmd = new OpenSheetMusicDisplay(this.sheet, {
+        autoResize: false,
+        backend: "svg",
+        drawingParameters: "compacttight",
+        autoGenerateMultipleRestMeasuresFromRestMeasures: false,
+      });
+      // Collapsed rests would break the one-to-one mapping to the playback timeline.
+      osmd.EngravingRules.RenderMultipleRestMeasures = false;
+      await osmd.load(musicXml);
+      if (musicXml !== this.musicXml) return;
+      this.osmd = osmd;
+    } else if (this.drawn.part === this.part && this.sheet.clientWidth === this.width) {
+      return;
+    }
+    const part = this.part;
+    this.osmd!.Sheet.Instruments.forEach(
+      (instrument, index) => (instrument.Visible = part === null || index === part),
+    );
     this.render();
+    this.drawn = { musicXml, part };
   }
 
   private render(): void {
-    this.osmd.render();
+    const osmd = this.osmd!;
+    osmd.render();
     this.width = this.sheet.clientWidth;
-    const scale = UNIT * this.osmd.zoom;
+    const scale = UNIT * osmd.zoom;
     this.boxes = [];
-    this.osmd.GraphicSheet.MeasureList.forEach((staves, measure) => {
+    osmd.GraphicSheet.MeasureList.forEach((staves, measure) => {
       const visible = staves.filter((staff) => staff?.ParentStaff.ParentInstrument.Visible);
       if (!visible.length) return;
       const tops = visible.map((staff) => staff.PositionAndShape.AbsolutePosition.y);

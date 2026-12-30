@@ -1,5 +1,7 @@
 import { BasicMIDI, IndexedByteArray, MIDIMessage, MIDITrack } from "spessasynth_core";
 
+const TRACK_NAME = 0x03;
+const MARKER = 0x06;
 const END_OF_TRACK = 0x2f;
 const TEMPO = 0x51;
 const MIDI_PORT = 0x21;
@@ -14,7 +16,13 @@ export interface PreparedMidi {
   partNames: string[];
   /** Microseconds per quarter note, keyed by song seconds. */
   tempos: Record<number, number>;
+  timeSignatures: { time: number; signature: string }[];
+  /** Rehearsal marks at every played position, as exported by MuseScore 4.5 or newer. */
+  markers: { time: number; name: string }[];
 }
+
+// MuseScore writes texts as UTF-8 and ends markers with a null byte.
+const readText = (data: Uint8Array) => new TextDecoder().decode(data).replace(/\0+$/, "");
 
 /**
  * Assigns every track to a part. webmscore writes one track per staff, so a piano
@@ -38,12 +46,17 @@ export function groupTracks(trackNames: string[], partNames: string[]): { names:
  */
 export function prepareMidi(source: ArrayBuffer, partNames: string[]): PreparedMidi {
   const midi = BasicMIDI.fromArrayBuffer(source);
-  const { names, partOfTrack } = groupTracks(midi.tracks.map((track) => track.name), partNames);
+  const trackNames = midi.tracks.map((track) => {
+    const name = track.events.find((event) => event.statusByte === TRACK_NAME);
+    return name ? readText(name.data) : "";
+  });
+  const { names, partOfTrack } = groupTracks(trackNames, partNames);
 
   const channels: number[][] = names.map(() => []);
   const assigned = new Map<string, number>();
   const events = new Map<number, MIDIMessage[]>();
   const meta: MIDIMessage[] = [];
+  const markers: MIDIMessage[] = [];
   let nextMelodic = 0;
   let nextDrum = DRUM_CHANNEL;
   let lastTick = 0;
@@ -56,6 +69,7 @@ export function prepareMidi(source: ArrayBuffer, partNames: string[]): PreparedM
       const status = event.statusByte;
       if (status === MIDI_PORT) port = event.data[0];
       else if (status === TEMPO || status === TIME_SIGNATURE) meta.push(event);
+      else if (status === MARKER) markers.push(event);
       else if (status >= 0x80 && status < 0xf0) {
         const channel = status & 0x0f;
         const key = `${part}:${port}:${channel}`;
@@ -100,28 +114,36 @@ export function prepareMidi(source: ArrayBuffer, partNames: string[]): PreparedM
       .map((channel) => createTrack(Math.floor(channel / 16), events.get(channel)!)),
   ];
 
+  const { tempos, secondsAt } = tempoMap(meta, midi.timeDivision);
   return {
     binary: output.writeMIDI(),
     channels,
     channelCount: Math.max(0, ...assigned.values()) + 1,
     partNames: names,
-    tempos: tempoMap(meta, midi.timeDivision),
+    tempos,
+    timeSignatures: meta
+      .filter((event) => event.statusByte === TIME_SIGNATURE)
+      .map((event) => ({ time: secondsAt(event.ticks), signature: `${event.data[0]}/${2 ** event.data[1]}` })),
+    markers: markers
+      .sort((a, b) => a.ticks - b.ticks)
+      .map((event) => ({ time: secondsAt(event.ticks), name: readText(event.data) })),
   };
 }
 
-function tempoMap(meta: MIDIMessage[], ticksPerQuarter: number): Record<number, number> {
+function tempoMap(meta: MIDIMessage[], ticksPerQuarter: number) {
+  const changes = [{ tick: 0, seconds: 0, tempo: 500_000 }];
+  const secondsAt = (tick: number) => {
+    const change = changes.filter((candidate) => candidate.tick <= tick).at(-1)!;
+    return change.seconds + ((tick - change.tick) / ticksPerQuarter) * (change.tempo / 1_000_000);
+  };
   const tempos: Record<number, number> = {};
-  let tempo = 500_000;
-  let tick = 0;
-  let seconds = 0;
   for (const event of meta) {
-    seconds += ((event.ticks - tick) / ticksPerQuarter) * (tempo / 1_000_000);
-    tick = event.ticks;
-    if (event.statusByte === TEMPO) {
-      tempo = (event.data[0] << 16) | (event.data[1] << 8) | event.data[2];
-      tempos[seconds] = tempo;
-    }
+    if (event.statusByte !== TEMPO) continue;
+    const tempo = (event.data[0] << 16) | (event.data[1] << 8) | event.data[2];
+    const seconds = secondsAt(event.ticks);
+    changes.push({ tick: event.ticks, seconds, tempo });
+    tempos[seconds] = tempo;
   }
   if (tempos[0] === undefined) tempos[0] = 500_000;
-  return tempos;
+  return { tempos, secondsAt };
 }

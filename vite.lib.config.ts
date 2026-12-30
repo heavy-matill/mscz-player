@@ -14,7 +14,7 @@ export default defineConfig({
     },
     rollupOptions: {
       // StemMixer's stylesheet is not external, so that it ends up in ours.
-      external: ["opensheetmusicdisplay", "spessasynth_core", "spessasynth_lib", "stemmixer.js"],
+      external: ["opensheetmusicdisplay", /^pdfjs-dist/, "spessasynth_core", "spessasynth_lib", "stemmixer.js"],
     },
   },
 });
