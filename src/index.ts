@@ -3,6 +3,7 @@ import { MS_BASIC_URL, PDF_WORKER_URL, PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_U
 import { convert, toMusicXml } from "./convert.ts";
 import { findPart, fromFiles, type ScoreExport } from "./export-files.ts";
 import { prepareMidi, type PreparedMidi } from "./midi.ts";
+import { PartMix, type MixMode } from "./part-mix.ts";
 import { download, PdfView, readPositions, type PdfSheet } from "./pdf-view.ts";
 import { expectedSeconds, LoadProgress, type Step } from "./progress.ts";
 import { ScoreView } from "./score-view.ts";
@@ -90,6 +91,11 @@ const TEMPLATE = `
     <div class="mscz-player__transport"></div>
     <div class="mscz-player__row">
       <label>Show <select disabled></select></label>
+      <span class="mscz-player__mix" role="group" aria-label="Mix of the shown part">
+        <button type="button" value="playAlong" title="Mute the shown part and play it yourself" disabled>Play along</button>
+        <button type="button" value="solo" title="Hear only the shown part" disabled>Solo</button>
+        <button type="button" value="custom" title="Use the mute and solo switches of the mixer" aria-pressed="true">Custom</button>
+      </span>
       <label>Sound <select class="mscz-player__sound"></select></label>
       <label class="mscz-player__open" title="A .sf2, .sf3 or .dls file whose instruments replace the selected ones">Own SoundFont<input class="mscz-player__own" type="file" accept=".sf2,.sf3,.dls" /></label>
       <button type="button" class="mscz-player__own-remove" hidden></button>
@@ -156,6 +162,17 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   const mixer = new AudioMixer({ metronomeEnabled: false });
   const synth = new SynthSource(mixer.context, options.processorUrl ?? PROCESSOR_URL);
   const unmountControls = mountStyledControls(element(".mscz-player__transport"), mixer);
+  const partMix = new PartMix(mixer);
+  const mixButtons = [...root.querySelectorAll<HTMLButtonElement>(".mscz-player__mix button")];
+  const showMix = () => {
+    for (const button of mixButtons) {
+      button.setAttribute("aria-pressed", String(button.value === partMix.mode));
+      button.disabled = button.value !== "custom" && (partSelect.disabled || partSelect.value === "all");
+    }
+  };
+  const unsubscribeMix = mixer.subscribe((state) => {
+    if (partMix.update(state)) showMix();
+  });
 
   let measures: MeasureEvent[] = [];
   let busy = false;
@@ -332,6 +349,8 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
     if (busy) throw new Error("Another score is still loading");
     setBusy(true);
     partSelect.disabled = true;
+    partMix.reset();
+    showMix();
     const exported = source instanceof File ? null : source;
     const midiName = exported && (exported.midi instanceof File ? exported.midi.name : exported.midi);
     const fileName =
@@ -415,6 +434,8 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       });
       mixer.setPlaybackRate(Number(tempo.value) / 100);
       partSelect.disabled = false;
+      partMix.setPart(selectedPart());
+      showMix();
       report(readyMessage);
       // So that the space bar starts playback.
       if (root.contains(document.activeElement)) root.focus({ preventScroll: true });
@@ -466,7 +487,17 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   });
   tempo.addEventListener("input", () => (tempoValue.textContent = `${tempo.value}%`));
   tempo.addEventListener("change", () => mixer.setPlaybackRate(Number(tempo.value) / 100));
-  partSelect.addEventListener("change", showFromUser);
+  partSelect.addEventListener("change", () => {
+    partMix.setPart(selectedPart());
+    showMix();
+    showFromUser();
+  });
+  for (const button of mixButtons) {
+    button.addEventListener("click", () => {
+      partMix.setMode(button.value as MixMode);
+      showMix();
+    });
+  }
   pdfCheckbox.addEventListener("change", showFromUser);
   root.addEventListener("keydown", (event) => {
     if (event.code !== "Space" || !ready() || event.target !== root) return;
@@ -498,6 +529,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       cancelAnimationFrame(frameRequest);
       view.destroy();
       pdfView.destroy();
+      unsubscribeMix();
       unmountControls();
       mixer.destroy();
       root.remove();

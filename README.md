@@ -267,6 +267,11 @@ not cover them.
 Rehearsal marks show as markers on the timeline. The mix button next to the timeline opens volume,
 pan, mute and solo per part. The two-bar count-in applies while the metronome is on.
 
+The toggle next to **Show** mixes for practising the shown part: **Play along** mutes it, **Solo**
+mutes all others, and **Custom** uses your own mute and solo switches, which are kept meanwhile.
+Changing one of these switches in the other modes turns the mix into **Custom**. With **All parts**
+shown, the mix is always **Custom**.
+
 While a score loads, a progress bar shows the estimated percentage.
 
 With Firebase Storage or another host on a different origin, it needs a CORS rule for your site.

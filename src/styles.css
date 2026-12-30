@@ -58,6 +58,39 @@
   padding: 4px 10px;
 }
 
+.mscz-player__mix {
+  display: inline-flex;
+}
+
+.mscz-player__mix button {
+  border: 1px solid #2457c5;
+  background: #fff;
+  color: #2457c5;
+  cursor: pointer;
+}
+
+.mscz-player__mix button + button {
+  border-left: 0;
+}
+
+.mscz-player__mix button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.mscz-player__mix button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+.mscz-player__mix button[aria-pressed="true"] {
+  background: #2457c5;
+  color: #fff;
+}
+
+.mscz-player__mix button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .mscz-player__transport {
   padding: 4px 0;
 }
