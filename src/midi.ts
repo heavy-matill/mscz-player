@@ -1,4 +1,5 @@
 import { BasicMIDI, IndexedByteArray, MIDIMessage, MIDITrack } from "spessasynth_core";
+import { usedPatches, type Patch } from "../scripts/patches.mjs";
 
 const TRACK_NAME = 0x03;
 const MARKER = 0x06;
@@ -13,6 +14,8 @@ export interface PreparedMidi {
   /** Synth channels used by each part, in score order. */
   channels: number[][];
   channelCount: number;
+  /** The instruments that play notes. */
+  patches: Patch[];
   partNames: string[];
   /** Microseconds per quarter note, keyed by song seconds. */
   tempos: Record<number, number>;
@@ -119,6 +122,7 @@ export function prepareMidi(source: ArrayBuffer, partNames: string[]): PreparedM
     binary: output.writeMIDI(),
     channels,
     channelCount: Math.max(0, ...assigned.values()) + 1,
+    patches: usedPatches(output),
     partNames: names,
     tempos,
     timeSignatures: meta

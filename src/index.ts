@@ -1,5 +1,5 @@
 import { AudioMixer, mountStyledControls } from "stemmixer.js";
-import { PDF_WORKER_URL, PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_URL } from "./config.ts";
+import { MS_BASIC_URL, PDF_WORKER_URL, PROCESSOR_URL, SOUNDFONT_URL, WEBMSCORE_URL } from "./config.ts";
 import { convert, toMusicXml } from "./convert.ts";
 import { findPart, fromFiles, type ScoreExport } from "./export-files.ts";
 import { prepareMidi, type PreparedMidi } from "./midi.ts";
@@ -20,11 +20,22 @@ import {
 
 export type { PdfSheet, ScoreExport };
 
+export interface Sound {
+  name: string;
+  /**
+   * A `.sf2`, `.sf3` or `.dls` file, or a folder written by `split-soundfont.mjs` (ending in `/`),
+   * of which only the instruments of the score are downloaded.
+   */
+  url: string;
+}
+
 /** Where the large files come from. Set these to host them yourself instead of using public CDNs. */
 export interface MsczPlayerOptions {
   /** `webmscore.cdn.mjs` of webmscore 1.2.1, next to its data files. */
   webmscoreUrl?: string;
-  /** A SoundFont with General MIDI instruments. */
+  /** Instrument sounds to choose from, the first one is selected. Default: GeneralUser GS and MS Basic. */
+  sounds?: Sound[];
+  /** Shorthand for a single entry in `sounds`. */
   soundfontUrl?: string;
   /** `spessasynth_processor.min.js` of the installed spessasynth_lib version. */
   processorUrl?: string;
@@ -79,6 +90,9 @@ const TEMPLATE = `
     <div class="mscz-player__transport"></div>
     <div class="mscz-player__row">
       <label>Show <select disabled></select></label>
+      <label>Sound <select class="mscz-player__sound"></select></label>
+      <label class="mscz-player__open" title="A .sf2, .sf3 or .dls file whose instruments replace the selected ones">Own SoundFont<input class="mscz-player__own" type="file" accept=".sf2,.sf3,.dls" /></label>
+      <button type="button" class="mscz-player__own-remove" hidden></button>
       <label class="mscz-player__pdf-toggle" hidden><input type="checkbox" checked /> PDF sheets</label>
       <label>Tempo <input class="mscz-player__tempo" type="range" min="50" max="150" step="5" value="100" /> <span class="mscz-player__tempo-value">100%</span></label>
       <label><input class="mscz-player__follow" type="checkbox" checked /> Follow</label>
@@ -125,16 +139,30 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   const tempoValue = element(".mscz-player__tempo-value");
   const follow = element<HTMLInputElement>(".mscz-player__follow");
   const partSelect = element<HTMLSelectElement>("select");
+  const soundSelect = element<HTMLSelectElement>(".mscz-player__sound");
+  const ownInput = element<HTMLInputElement>(".mscz-player__own");
+  const ownRemove = element<HTMLButtonElement>(".mscz-player__own-remove");
+
+  const sounds =
+    options.sounds ??
+    (options.soundfontUrl
+      ? [{ name: "SoundFont", url: options.soundfontUrl }]
+      : [
+          { name: "GeneralUser GS", url: SOUNDFONT_URL },
+          { name: "MS Basic", url: MS_BASIC_URL },
+        ]);
+  soundSelect.replaceChildren(...sounds.map((sound) => new Option(sound.name, sound.url)));
 
   const mixer = new AudioMixer({ metronomeEnabled: false });
-  const synth = new SynthSource(mixer.context, {
-    soundfontUrl: options.soundfontUrl ?? SOUNDFONT_URL,
-    processorUrl: options.processorUrl ?? PROCESSOR_URL,
-  });
+  const synth = new SynthSource(mixer.context, options.processorUrl ?? PROCESSOR_URL);
   const unmountControls = mountStyledControls(element(".mscz-player__transport"), mixer);
 
   let measures: MeasureEvent[] = [];
   let busy = false;
+  // Of the loaded score, to load them from other sounds.
+  let patches: PreparedMidi["patches"] | null = null;
+  let soundsUrl = soundSelect.value;
+  let ownName = "";
   let destroyed = false;
   let frameRequest = 0;
   let progress: LoadProgress | null = null;
@@ -245,6 +273,55 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
     pdfToggle.hidden = true;
   }
 
+  function setBusy(value: boolean): void {
+    busy = value;
+    for (const control of [fileInput, soundSelect, ownInput, ownRemove]) control.disabled = value;
+  }
+
+  /** Applies the selected sounds, and `own` if given (`null` removes it). */
+  async function changeSounds(own?: File | null): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    const previousOwn = synth.own;
+    let name = ownName;
+    try {
+      if (own !== undefined) {
+        synth.own = own && (await synth.readOwnSoundFont(await own.arrayBuffer()));
+        name = own?.name ?? "";
+      }
+      if (patches) {
+        mixer.pause();
+        const state = await synth.soundsState(soundSelect.value);
+        progress = new LoadProgress({
+          score: 0,
+          notation: 0,
+          playback: 0,
+          sounds: expectedSeconds(true, state).sounds || 1,
+          drawing: 0,
+        });
+        progress.start("sounds");
+        report(STEP_LABELS.sounds);
+        await synth.useSounds(soundSelect.value, patches, (fraction) => progress?.setFraction(fraction));
+        report(readyMessage);
+      }
+      soundsUrl = soundSelect.value;
+      ownName = name;
+    } catch (error) {
+      console.error(error);
+      synth.own = previousOwn;
+      soundSelect.value = soundsUrl;
+      report(`Could not load the sounds: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      ownRemove.hidden = !ownName;
+      ownRemove.textContent = `${ownName} ×`;
+      ownRemove.title = "Stop using this SoundFont";
+      ownInput.value = "";
+      progress = null;
+      showProgress();
+      setBusy(false);
+    }
+  }
+
   /** Must run during a user gesture so that the browser allows audio. */
   function unlockAudio(): void {
     if (mixer.context.state === "suspended") void mixer.context.resume();
@@ -253,8 +330,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   async function open(source: File | ScoreExport, openOptions: { sheets?: PdfSheet[] } = {}): Promise<void> {
     if (destroyed) throw new Error("The player was destroyed");
     if (busy) throw new Error("Another score is still loading");
-    busy = true;
-    fileInput.disabled = true;
+    setBusy(true);
     partSelect.disabled = true;
     const exported = source instanceof File ? null : source;
     const midiName = exported && (exported.midi instanceof File ? exported.midi.name : exported.midi);
@@ -264,6 +340,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
     try {
       // Empties the transport, so the previous score cannot be played while this one loads.
       await mixer.load([]);
+      patches = null;
       clearSheets();
       const fullSheet = exported?.sheets.find((sheet) => sheet.part === undefined);
       if (exported && !fullSheet) throw new Error("The PDF and .mpos of the full score are missing");
@@ -271,7 +348,7 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
         throw new Error("Please choose a .mscz file");
       }
       const engineUrl = options.webmscoreUrl ?? WEBMSCORE_URL;
-      const expected = expectedSeconds(engineWasLoaded(engineUrl), await synth.soundsState());
+      const expected = expectedSeconds(engineWasLoaded(engineUrl), await synth.soundsState(soundSelect.value));
       progress = new LoadProgress(exported ? { ...expected, score: 0, notation: 0, playback: 0.5 } : expected);
       const step = (next: Step) => {
         progress?.start(next);
@@ -312,8 +389,10 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
         };
       }
 
-      const playback = await synth.load(midi, step, (fraction) => progress?.setFraction(fraction));
+      const playback = await synth.load(midi, soundSelect.value, step, (fraction) => progress?.setFraction(fraction));
       if (destroyed) return;
+      patches = midi.patches;
+      soundsUrl = soundSelect.value;
       step("drawing");
       const { signatures, marks } = finishLoading();
 
@@ -344,10 +423,9 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       report(`Could not open ${fileName}: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     } finally {
-      busy = false;
+      setBusy(false);
       progress = null;
       showProgress();
-      fileInput.disabled = false;
       fileInput.value = "";
     }
   }
@@ -356,6 +434,12 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   const openFromUser = (files: File[]) => {
     unlockAudio();
     if (!files.length || busy) return;
+    const soundFont = files.find((file) => /\.(sf2|sf3|dls)$/i.test(file.name));
+    if (soundFont) {
+      const others = files.filter((file) => file !== soundFont);
+      void changeSounds(soundFont).then(() => openFromUser(others));
+      return;
+    }
     try {
       // A single file other than MIDI goes to `open` as it is, which reports anything but .mscz.
       const single = files.length === 1 && !/\.midi?$/i.test(files[0].name);
@@ -368,6 +452,12 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
   };
 
   fileInput.addEventListener("change", () => openFromUser([...(fileInput.files ?? [])]));
+  soundSelect.addEventListener("change", () => void changeSounds());
+  ownInput.addEventListener("change", () => {
+    const file = ownInput.files?.[0];
+    if (file) void changeSounds(file);
+  });
+  ownRemove.addEventListener("click", () => void changeSounds(null));
   root.addEventListener("pointerdown", unlockAudio);
   root.addEventListener("dragover", (event) => event.preventDefault());
   root.addEventListener("drop", (event) => {

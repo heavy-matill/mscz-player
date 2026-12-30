@@ -4,7 +4,15 @@ import "./styles.css";
 import { mountMsczPlayer } from "./index.ts";
 
 const host = document.getElementById("app")!;
-const player = mountMsczPlayer(host);
+declare const SPLIT_SOUNDS: boolean;
+const player = mountMsczPlayer(host, {
+  sounds: SPLIT_SOUNDS
+    ? [
+        { name: "GeneralUser GS", url: "sounds/general-user/" },
+        { name: "MS Basic", url: "sounds/ms-basic/" },
+      ]
+    : undefined,
+});
 
 const exampleButton = document.createElement("button");
 exampleButton.type = "button";

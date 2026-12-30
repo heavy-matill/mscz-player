@@ -1,5 +1,7 @@
+import { BasicSoundBank, SoundBankLoader } from "spessasynth_core";
 import { Sequencer, WorkletSynthesizer } from "spessasynth_lib";
 import type { PlaybackSource } from "stemmixer.js";
+import { choosePreset, describePatch, type Patch } from "../scripts/patches.mjs";
 import type { PreparedMidi } from "./midi.ts";
 import type { SoundsState, Step } from "./progress.ts";
 
@@ -9,19 +11,34 @@ import type { SoundsState, Step } from "./progress.ts";
  */
 const SEEK_MARGIN = 0.005;
 
+/** A SoundFont of the user. Its instruments replace those of the selected sounds. */
+export interface OwnSoundFont {
+  id: string;
+  data: ArrayBuffer;
+  presets: Patch[];
+}
+
+interface Bank {
+  id: string;
+  read(onFraction: (fraction: number) => void): Promise<ArrayBuffer>;
+}
+
 /** MIDI synthesizer that StemMixer can play like a set of stems, one track per part. */
 export class SynthSource {
+  own: OwnSoundFont | null = null;
+  private ownCount = 0;
+  private banks = new Set<string>();
   private synth: WorkletSynthesizer | null = null;
   private setup: Promise<void> | null = null;
   private sequencer: Sequencer | null = null;
   private startTimer: number | null = null;
   private context: AudioContext;
 
-  private urls: { soundfontUrl: string; processorUrl: string };
+  private processorUrl: string;
 
-  constructor(context: AudioContext, urls: { soundfontUrl: string; processorUrl: string }) {
+  constructor(context: AudioContext, processorUrl: string) {
     this.context = context;
-    this.urls = urls;
+    this.processorUrl = processorUrl;
   }
 
   private openCache(): Promise<Cache | null> {
@@ -29,14 +46,24 @@ export class SynthSource {
   }
 
   /** How much work the next `load` has to do for the instrument sounds. */
-  async soundsState(): Promise<SoundsState> {
-    if (this.synth) return "ready";
+  async soundsState(url: string): Promise<SoundsState> {
+    const absolute = new URL(url, document.baseURI).href;
+    if (this.banks.has(absolute)) return "ready";
     const cache = await this.openCache();
-    return (await cache?.match(this.urls.soundfontUrl)) ? "cached" : "download";
+    const cached = absolute.endsWith("/")
+      ? (await cache?.keys())?.some((request) => request.url.startsWith(absolute))
+      : await cache?.match(absolute);
+    return cached ? "cached" : "download";
   }
 
-  private async downloadSoundFont(cache: Cache | null, onFraction: (fraction: number) => void): Promise<ArrayBuffer> {
-    const response = await fetch(this.urls.soundfontUrl);
+  private async fetchFile(url: string, onFraction: (fraction: number) => void): Promise<ArrayBuffer> {
+    const cache = await this.openCache();
+    const cached = await cache?.match(url);
+    if (cached) {
+      onFraction(1);
+      return cached.arrayBuffer();
+    }
+    const response = await fetch(url);
     if (!response.ok) throw new Error(`Soundfont download failed (${response.status})`);
     const size = Number(response.headers.get("content-length"));
     let body = response.body;
@@ -53,20 +80,93 @@ export class SynthSource {
       );
     }
     const soundFont = await new Response(body).arrayBuffer();
-    await cache?.put(this.urls.soundfontUrl, new Response(soundFont));
+    await cache?.put(url, new Response(soundFont));
+    onFraction(1);
     return soundFont;
   }
 
-  private async createSynth(onStep: (step: Step) => void, onFraction: (fraction: number) => void): Promise<void> {
-    onStep("sounds");
+  /** The files of a split SoundFont that play `patches`. */
+  private async folderBanks(folder: string, patches: Patch[]): Promise<Bank[]> {
+    const manifestUrl = `${folder}manifest.json`;
     const cache = await this.openCache();
-    const { soundfontUrl, processorUrl } = this.urls;
-    const cached = await cache?.match(soundfontUrl);
-    const soundFont = cached ? await cached.arrayBuffer() : await this.downloadSoundFont(cache, onFraction);
-    await this.context.audioWorklet.addModule(processorUrl);
+    // Revalidated because it changes with the folder; the cached one still works offline.
+    let response = await fetch(manifestUrl, { cache: "no-cache" }).catch(() => undefined);
+    if (response?.ok) await cache?.put(manifestUrl, response.clone());
+    else response = await cache?.match(manifestUrl);
+    if (!response) throw new Error(`No sounds found at ${manifestUrl}`);
+    const { presets } = (await response.json()) as { presets: (Patch & { file: string })[] };
+
+    const files = new Set<string>();
+    const missing: string[] = [];
+    for (const patch of patches) {
+      const preset = choosePreset(patch, presets);
+      if (preset) files.add(preset.file);
+      else if (!this.own || !choosePreset(patch, this.own.presets)) missing.push(describePatch(patch));
+    }
+    if (missing.length) {
+      throw new Error(`The sounds in ${folder} lack ${missing.join(", ")}. Add them with split-soundfont.mjs.`);
+    }
+    return [...files].map((file) => ({
+      id: folder + file,
+      read: (onFraction) => this.fetchFile(folder + file, onFraction),
+    }));
+  }
+
+  /** Reads a `.sf2`, `.sf3` or `.dls` file to use as `own`. */
+  async readOwnSoundFont(data: ArrayBuffer): Promise<OwnSoundFont> {
+    await BasicSoundBank.ready;
+    const presets = SoundBankLoader.fromArrayBuffer(data.slice(0)).presets.map((preset) => ({
+      program: preset.program,
+      bankMSB: preset.isGMGSDrum ? 0 : preset.bankMSB,
+      bankLSB: preset.isGMGSDrum ? 0 : preset.bankLSB,
+      drum: preset.isGMGSDrum,
+    }));
+    return { id: `own:${++this.ownCount}`, data, presets };
+  }
+
+  /**
+   * Gives the synth the instruments for `patches`, from `own` and the SoundFont file or split folder
+   * (ending in `/`) at `url`. Nothing changes if a download fails.
+   */
+  async useSounds(url: string, patches: Patch[], onFraction: (fraction: number) => void): Promise<void> {
+    const manager = this.synth!.soundBankManager;
+    const absolute = new URL(url, document.baseURI).href;
+    const banks = absolute.endsWith("/")
+      ? await this.folderBanks(absolute, patches)
+      : [{ id: absolute, read: (report: (fraction: number) => void) => this.fetchFile(absolute, report) }];
+    const added = banks.filter((bank) => !this.banks.has(bank.id));
+    const fractions = added.map(() => 0);
+    const data = await Promise.all(
+      added.map((bank, index) =>
+        bank.read((fraction) => {
+          fractions[index] = fraction;
+          onFraction(fractions.reduce((sum, value) => sum + value, 0) / fractions.length);
+        }),
+      ),
+    );
+    if (this.own && !this.banks.has(this.own.id)) {
+      added.push({ id: this.own.id, read: async () => new ArrayBuffer(0) });
+      data.push(this.own.data.slice(0));
+    }
+    for (const [index, bank] of added.entries()) {
+      await manager.addSoundBank(data[index], bank.id);
+      this.banks.add(bank.id);
+    }
+    const order = [...(this.own ? [this.own.id] : []), ...banks.map((bank) => bank.id)];
+    // The synth cannot delete its last bank.
+    if (!order.length) return;
+    for (const id of this.banks) {
+      if (order.includes(id)) continue;
+      await manager.deleteSoundBank(id);
+      this.banks.delete(id);
+    }
+    manager.priorityOrder = order;
+  }
+
+  private async createSynth(): Promise<void> {
+    await this.context.audioWorklet.addModule(this.processorUrl);
     const synth = new WorkletSynthesizer(this.context);
     synth.connect(this.context.destination);
-    await synth.soundBankManager.addSoundBank(soundFont, "main");
     await synth.isReady;
     this.synth = synth;
   }
@@ -74,14 +174,17 @@ export class SynthSource {
   /** Stop the mixer before loading; the returned source replaces any earlier one. */
   async load(
     midi: PreparedMidi,
+    soundsUrl: string,
     onStep: (step: Step) => void,
     onFraction: (fraction: number) => void,
   ): Promise<PlaybackSource> {
-    this.setup ??= this.createSynth(onStep, onFraction).catch((error) => {
+    onStep("sounds");
+    this.setup ??= this.createSynth().catch((error) => {
       this.setup = null;
       throw error;
     });
     await this.setup;
+    await this.useSounds(soundsUrl, midi.patches, onFraction);
     const synth = this.synth!;
     for (let count = synth.midiChannels.length; count < midi.channelCount; count++) synth.addNewChannel();
 

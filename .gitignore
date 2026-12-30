@@ -5,3 +5,5 @@ lib/
 *.mscz
 !public/examples/*.mscz
 *.log
+# Created by `npm run sounds`.
+public/sounds/

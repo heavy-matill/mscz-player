@@ -30,9 +30,9 @@ await player.open(new File([await response.blob()], "song.mscz"));
 ```
 
 The package is ESM-only, runs in the browser and is meant to be used with a bundler such as Vite.
-`webmscore` (about 17 MB), the soundfont (8 MB) and the synthesizer's audio worklet are loaded from
-public CDNs, so it needs an internet connection. To host them yourself, pass `webmscoreUrl`,
-`soundfontUrl` and `processorUrl` to `mountMsczPlayer`.
+`webmscore` (about 17 MB), the [instrument sounds](#instrument-sounds) and the synthesizer's audio
+worklet are loaded from public CDNs, so it needs an internet connection. To host them yourself, pass
+`webmscoreUrl`, `sounds` and `processorUrl` to `mountMsczPlayer`.
 
 Without your own audio gesture (a click or key press), browsers keep audio off until the user
 presses Play.
@@ -95,6 +95,65 @@ MuseScore4 -r 1200 -o "My Song.mpos" "My Song.mscz"   # the player expects this 
 - Export PDF, `.mpos` and MIDI from the same version of the score. PDFs whose pages were rearranged
   afterwards do not match their positions.
 
+## Instrument sounds
+
+The player offers two sets of sounds under **Sound**:
+
+| Sound | Default source | Download |
+| --- | --- | --- |
+| GeneralUser GS (selected) | the whole SoundFont, from GitHub | 8.4 MB |
+| MS Basic, the sounds of MuseScore | one file per instrument, from the [public demo](#public-demo) | only what the score plays, e.g. 1.8 MB for "Orange Hour" |
+
+### Own samples
+
+In the player, **Own SoundFont** (or dropping the file on it) takes a `.sf2`, `.sf3` or `.dls` file
+from your computer. Its instruments replace those of the selected sound; everything it does not
+contain still comes from there. So a file with just a good saxophone works too. It must use the
+General MIDI program numbers (e.g. 65 for alto saxophone, 0 in bank 128 for the standard drum kit).
+The file stays in the browser and is not remembered after a reload.
+
+### Host only the instruments you need
+
+Split a SoundFont into one file per instrument and upload the folder to your website. The player then
+downloads just the instruments of the opened score, and keeps them in the browser.
+
+```bash
+# only the instruments of these songs (MIDI files, or folders containing them)
+npx mscz-split-soundfont msbasic public/sounds/ms-basic "My Song.mid" exports
+# in a clone of this repository: node scripts/split-soundfont.mjs ...
+```
+
+```ts
+mountMsczPlayer(element, {
+  // The first one is selected. A URL ending in "/" is a split folder, anything else a SoundFont file.
+  sounds: [{ name: "MS Basic", url: "/sounds/ms-basic/" }],
+});
+```
+
+- The first argument is `msbasic`, `generaluser`, or the path or URL of your own SoundFont.
+- MIDI files are the [MuseScore exports](#creating-the-files); for `.mscz` files, export them once with
+  `MuseScore4 -o "My Song.mid" "My Song.mscz"`. Pass **all** your songs at once: each run replaces
+  the folder's instruments. Without any MIDI file, all instruments are written (GeneralUser GS:
+  44 MB, MS Basic: 280 MB, as instruments can no longer share samples).
+- `--add` keeps the other instruments of the folder. This mixes better samples into a set:
+
+  ```bash
+  npx mscz-split-soundfont msbasic public/sounds/mine exports
+  npx mscz-split-soundfont my-saxophones.sf2 public/sounds/mine --add exports
+  ```
+
+- Upload the whole folder. `manifest.json` lists the files; their names change with their content, so
+  they can be cached forever. A folder on another origin needs a CORS rule for your site.
+- If a score needs an instrument the folder lacks, the player says which one.
+- Keep the `LICENSE-*.txt` file next to the sounds: MS Basic is MIT licensed, GeneralUser GS has
+  [its own licence](https://schristiancollins.com/generaluser.php). Check the licence of other samples
+  before publishing them.
+
+| "Orange Hour" (6 wind instruments and drums) | GeneralUser GS | MS Basic |
+| --- | --- | --- |
+| Whole SoundFont | 8.4 MB | 51 MB |
+| Only its instruments | 1.2 MB | 1.8 MB |
+
 ## Loading time
 
 Measured with the example "Orange Hour" (7 parts, 3:19), in seconds from opening the score:
@@ -111,6 +170,7 @@ Measured with the example "Orange Hour" (7 parts, 3:19), in seconds from opening
   about 9 s on the first visit (including the webmscore download) and 3.5 s later. The conversion is
   repeated every time a score is opened.
 - The soundfont (8.4 MB) is the largest download of both options. It is kept in the browser afterwards.
+  These times were measured with the whole file; a [split folder](#instrument-sounds) needs 1.2 MB instead.
 - With the exports, turning **PDF sheets** off for the first time took another 8.7 s, to download
   webmscore and the notation renderer, convert the `.mscz` and draw it.
 
@@ -158,6 +218,7 @@ switches between the PDF and the notation. PDFs are drawn with
 
 ```bash
 npm install
+npm run sounds   # optional: per-instrument sound files, as in the public demo (325 MB)
 npm run dev
 ```
 
@@ -179,7 +240,7 @@ not cover them.
 | --- | --- |
 | `.mscz` to MusicXML, MIDI and measure timeline (not needed for exports) | [webmscore](https://github.com/LibreScore/webmscore), in a Web Worker |
 | Notation | [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (free version) |
-| Sound | [spessasynth_lib](https://github.com/spessasus/spessasynth_lib) with the GeneralUser GS soundfont |
+| Sound | [spessasynth_lib](https://github.com/spessasus/spessasynth_lib) with [a SoundFont](#instrument-sounds) |
 | Transport, timeline, mixer, metronome, count-in | [StemMixer.js](https://github.com/heavy-matill/StemMixer.js), fed by `src/synth-source.ts` |
 
 Rehearsal marks show as markers on the timeline. The mix button next to the timeline opens volume,
@@ -193,7 +254,7 @@ With Firebase Storage or another host on a different origin, it needs a CORS rul
 
 - webmscore is based on MuseScore 4.0. Files from newer versions open, but newer notation features may be lost.
 - Notation is drawn by OSMD, so it does not look exactly like MuseScore.
-- Sounds differ from MuseScore's own playback.
+- Sounds differ from MuseScore's own playback, even with MS Basic. Muse Sounds cannot be used.
 - Anyone who can download a `.mscz` file has the whole editable score.
 
 ## Commands

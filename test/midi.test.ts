@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BasicMIDI, IndexedByteArray, MIDIMessage, MIDITrack } from "spessasynth_core";
 import { findPart, fromFiles } from "../src/export-files.ts";
+import { choosePreset } from "../scripts/patches.mjs";
 import { groupTracks, prepareMidi } from "../src/midi.ts";
 import {
   alignToTempos,
@@ -113,6 +114,34 @@ test("parts sharing a channel on different ports get separate synth channels", (
   );
   assert.deepEqual(played.sort((a, b) => a - b), [0, 1, 9, 25]);
   assert.deepEqual(prepared.tempos, { 0: 500000 });
+});
+
+test("only instruments which play notes are needed", () => {
+  const midi = new BasicMIDI();
+  midi.timeDivision = 480;
+  // The program of the second staff is only set on the first, and program 59 never plays.
+  midi.tracks = [
+    [message(0, 0x03, ...Buffer.from("Piano")), message(0, 0xc0, 4), message(0, 0xc1, 59)],
+    [message(0, 0x03, ...Buffer.from("Piano")), message(10, 0x90, 60, 100), message(480, 0x80, 60, 0)],
+    [message(0, 0x03, ...Buffer.from("Drums")), message(0, 0xc9, 16), message(10, 0x99, 38, 100)],
+  ].map((events) => {
+    const track = new MIDITrack();
+    track.events = [...events, message(960, 0x2f)];
+    return track;
+  });
+  assert.deepEqual(prepareMidi(midi.writeMIDI(), []).patches, [
+    { program: 4, bankMSB: 0, bankLSB: 0, drum: false },
+    { program: 16, bankMSB: 0, bankLSB: 0, drum: true },
+  ]);
+});
+
+test("missing variations and drum kits are replaced by the standard ones", () => {
+  const preset = (program: number, drum = false, bankLSB = 0) => ({ program, bankMSB: 0, bankLSB, drum });
+  const presets = [preset(48, false, 17), preset(48), preset(0, true)];
+  assert.equal(choosePreset(preset(48, false, 17), presets), presets[0]);
+  assert.equal(choosePreset(preset(48, false, 8), presets), presets[1]);
+  assert.equal(choosePreset(preset(16, true), presets), presets[2]);
+  assert.equal(choosePreset(preset(0), presets), undefined);
 });
 
 test("the metronome gets the written meter at every played measure", () => {

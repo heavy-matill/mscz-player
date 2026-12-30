@@ -19,6 +19,9 @@
   "homepage": "https://github.com/heavy-matill/mscz-player#readme",
   "bugs": "https://github.com/heavy-matill/mscz-player/issues",
   "type": "module",
+  "bin": {
+    "mscz-split-soundfont": "scripts/split-soundfont.mjs"
+  },
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
@@ -42,6 +45,7 @@
   "scripts": {
     "test": "node --test",
     "dev": "vite",
+    "sounds": "node scripts/split-soundfont.mjs generaluser public/sounds/general-user && node scripts/split-soundfont.mjs msbasic public/sounds/ms-basic",
     "build": "tsc && vite build",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json",
     "prepack": "npm run build:lib",
