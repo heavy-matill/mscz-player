@@ -14,7 +14,7 @@
     "opensheetmusicdisplay": "^3.0.0",
     "spessasynth_core": "^4.4.16",
     "spessasynth_lib": "^4.4.13",
-    "stemmixer.js": "file:../StemMixer.js"
+    "stemmixer.js": "github:heavy-matill/StemMixer.js#master"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

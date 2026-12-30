@@ -1,6 +1,6 @@
 import { Sequencer, WorkletSynthesizer } from "spessasynth_lib";
 import processorUrl from "spessasynth_lib/dist/spessasynth_processor.min.js?url";
-import type { PlaybackSource } from "stemmixer.js/src/audio-mixer";
+import type { PlaybackSource } from "stemmixer.js";
 import { SOUNDFONT_URL } from "./config.ts";
 import type { PreparedMidi } from "./midi.ts";
 

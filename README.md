@@ -2,8 +2,8 @@
 
 Shows and plays MuseScore `.mscz` files in the browser. No server-side conversion and no derived files.
 
-StemMixer.js must be checked out next to this folder (`../StemMixer.js`), in a version with
-`loadSource` support.
+`npm install` fetches [StemMixer.js](https://github.com/heavy-matill/StemMixer.js) from its `master`
+branch on GitHub. Run `npm update stemmixer.js` to pick up newer commits.
 
 ```powershell
 npm install
@@ -19,7 +19,7 @@ Open the printed address and choose or drop a `.mscz` file. The file stays in th
 | `.mscz` to MusicXML, MIDI and measure timeline | [webmscore](https://github.com/LibreScore/webmscore), in a Web Worker |
 | Notation | [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (free version) |
 | Sound | [spessasynth_lib](https://github.com/spessasus/spessasynth_lib) with the GeneralUser GS soundfont |
-| Transport, timeline, mixer, metronome, count-in | [StemMixer.js](../StemMixer.js), fed by `src/synth-source.ts` |
+| Transport, timeline, mixer, metronome, count-in | [StemMixer.js](https://github.com/heavy-matill/StemMixer.js), fed by `src/synth-source.ts` |
 
 Rehearsal marks show as markers on the timeline. The mix button next to the timeline opens volume,
 pan, mute and solo per part. The two-bar count-in applies while the metronome is on.

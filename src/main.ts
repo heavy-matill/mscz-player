@@ -1,6 +1,5 @@
-import { AudioMixer } from "stemmixer.js/src/audio-mixer";
-import { mountStyledControls } from "stemmixer.js/src/styled-controls";
-import "stemmixer.js/src/styled-controls.css";
+import { AudioMixer, mountStyledControls } from "stemmixer.js";
+import "stemmixer.js/styled-controls.css";
 import { convert } from "./convert.ts";
 import { prepareMidi } from "./midi.ts";
 import { ScoreView } from "./score-view.ts";
