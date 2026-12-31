@@ -531,6 +531,8 @@ export function mountMsczPlayer(host: HTMLElement, options: MsczPlayerOptions = 
       pdfView.destroy();
       unsubscribeMix();
       unmountControls();
+      mixer.stop();
+      synth.destroy();
       mixer.destroy();
       root.remove();
     },

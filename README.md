@@ -55,6 +55,15 @@ The package is ESM-only, runs in the browser and is meant to be used with a bund
 worklet are loaded from public CDNs, so it needs an internet connection. To host them yourself, pass
 `webmscoreUrl`, `sounds` and `processorUrl` to `mountMsczPlayer`.
 
+The synthesizer's transport runs on the audio worklet clock, including passage repetitions. It
+uses the pinned spessasynth_lib 4.4.13 processor; `processorUrl` must point to that version. A
+Content Security Policy must also allow a `blob:` audio-worklet module for the transport adapter.
+The passage controls require a StemMixer release with `setLoop`; the currently published 1.0.0
+does not provide them. Once that release is published, update the dependency and lockfile before
+releasing this player. Loop boundaries follow the audio clock; MIDI events retain the synth's
+render-block timing. Each repetition resets notes and restores MIDI controller state. A 5 ms
+look-behind catches notes rounded just before a selected measure boundary.
+
 Without your own audio gesture (a click or key press), browsers keep audio off until the user
 presses Play.
 

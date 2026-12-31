@@ -4,12 +4,12 @@ import type { PlaybackSource } from "stemmixer.js";
 import { choosePreset, describePatch, type Patch } from "../scripts/patches.mjs";
 import type { PreparedMidi } from "./midi.ts";
 import type { SoundsState, Step } from "./progress.ts";
+import practiceWorklet from "./practice-worklet.js?raw";
 
-/**
- * Seconds to seek ahead of the requested time. The sequencer drops notes before the seek target, and
- * MIDI timing rounds to slightly earlier than the measure positions, e.g. 0.3 ms after a few minutes.
- */
-const SEEK_MARGIN = 0.005;
+interface LoopRange { start: number; end: number }
+interface PracticeSource extends PlaybackSource {
+  setLoop(loop: LoopRange | null): void;
+}
 
 /** A SoundFont of the user. Its instruments replace those of the selected sounds. */
 export interface OwnSoundFont {
@@ -31,8 +31,11 @@ export class SynthSource {
   private synth: WorkletSynthesizer | null = null;
   private setup: Promise<void> | null = null;
   private sequencer: Sequencer | null = null;
-  private startTimer: number | null = null;
+  private node: AudioWorkletNode | null = null;
   private context: AudioContext;
+  private destroyed = false;
+  private lifetime = new AbortController();
+  private cancelLoad: (() => void) | null = null;
 
   private processorUrl: string;
 
@@ -63,7 +66,7 @@ export class SynthSource {
       onFraction(1);
       return cached.arrayBuffer();
     }
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: this.lifetime.signal });
     if (!response.ok) throw new Error(`Soundfont download failed (${response.status})`);
     const size = Number(response.headers.get("content-length"));
     let body = response.body;
@@ -90,7 +93,8 @@ export class SynthSource {
     const manifestUrl = `${folder}manifest.json`;
     const cache = await this.openCache();
     // Revalidated because it changes with the folder; the cached one still works offline.
-    let response = await fetch(manifestUrl, { cache: "no-cache" }).catch(() => undefined);
+    let response = await fetch(manifestUrl, { cache: "no-cache", signal: this.lifetime.signal }).catch(() => undefined);
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
     if (response?.ok) await cache?.put(manifestUrl, response.clone());
     else response = await cache?.match(manifestUrl);
     if (!response) throw new Error(`No sounds found at ${manifestUrl}`);
@@ -144,6 +148,7 @@ export class SynthSource {
         }),
       ),
     );
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
     if (this.own && !this.banks.has(this.own.id)) {
       added.push({ id: this.own.id, read: async () => new ArrayBuffer(0) });
       data.push(this.own.data.slice(0));
@@ -164,11 +169,27 @@ export class SynthSource {
   }
 
   private async createSynth(): Promise<void> {
-    await this.context.audioWorklet.addModule(this.processorUrl);
-    const synth = new WorkletSynthesizer(this.context);
+    const url = URL.createObjectURL(new Blob([practiceWorklet], { type: "text/javascript" }));
+    try {
+      await this.context.audioWorklet.addModule(url);
+      await this.context.audioWorklet.addModule(this.processorUrl);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
+    const synth = new WorkletSynthesizer(this.context, {
+      audioNodeCreators: {
+        worklet: (context, name, options) => {
+          const node = new AudioWorkletNode(context, name, options);
+          this.node = node;
+          return node;
+        },
+      },
+    });
+    this.synth = synth;
     synth.connect(this.context.destination);
     await synth.isReady;
-    this.synth = synth;
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
   }
 
   /** Stop the mixer before loading; the returned source replaces any earlier one. */
@@ -177,14 +198,17 @@ export class SynthSource {
     soundsUrl: string,
     onStep: (step: Step) => void,
     onFraction: (fraction: number) => void,
-  ): Promise<PlaybackSource> {
+  ): Promise<PracticeSource> {
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
     onStep("sounds");
     this.setup ??= this.createSynth().catch((error) => {
       this.setup = null;
       throw error;
     });
     await this.setup;
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
     await this.useSounds(soundsUrl, midi.patches, onFraction);
+    if (this.destroyed) throw new Error("The synthesizer was destroyed");
     const synth = this.synth!;
     for (let count = synth.midiChannels.length; count < midi.channelCount; count++) synth.addNewChannel();
 
@@ -193,9 +217,18 @@ export class SynthSource {
       this.sequencer.loopCount = 0;
     }
     const sequencer = this.sequencer;
-    const loaded = new Promise<void>((resolve) =>
-      sequencer.eventHandler.addEvent("songChange", "load", () => resolve()),
-    );
+    const loaded = new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        sequencer.eventHandler.removeEvent("songChange", "load");
+        sequencer.eventHandler.removeEvent("midiError", "load");
+        this.cancelLoad = null;
+        if (error) reject(error);
+        else resolve();
+      };
+      this.cancelLoad = () => finish(new Error("The synthesizer was destroyed"));
+      sequencer.eventHandler.addEvent("songChange", "load", () => finish());
+      sequencer.eventHandler.addEvent("midiError", "load", (error) => finish(error));
+    });
     sequencer.loadNewSongList([{ binary: midi.binary }]);
     await loaded;
     sequencer.pause();
@@ -207,19 +240,12 @@ export class SynthSource {
       duration: sequencer.duration,
       trackNames: midi.partNames,
       start: (offset, when, rate) => {
-        this.cancelStart();
-        sequencer.playbackRate = rate;
-        this.startTimer = window.setTimeout(() => {
-          // Catch up if the timer fired late, e.g. in a background tab.
-          const late = Math.max(0, this.context.currentTime - when) * rate;
-          sequencer.currentTime = Math.max(0, offset + late - SEEK_MARGIN);
-          sequencer.play();
-        }, Math.max(0, when - this.context.currentTime) * 1000);
+        this.node?.port.postMessage({ type: "practiceTransport", data: { action: "start", offset, when, rate } });
       },
       stop: () => {
-        this.cancelStart();
-        sequencer.pause();
+        this.node?.port.postMessage({ type: "practiceTransport", data: { action: "stop" } });
       },
+      setLoop: (loop) => this.node?.port.postMessage({ type: "practiceTransport", data: { action: "loop", loop } }),
       setTrackGain: (part, gain) => {
         setChannels(part, "isMuted", gain === 0);
         setChannels(part, "gain", gain);
@@ -228,8 +254,14 @@ export class SynthSource {
     };
   }
 
-  private cancelStart(): void {
-    if (this.startTimer !== null) window.clearTimeout(this.startTimer);
-    this.startTimer = null;
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.lifetime.abort();
+    this.cancelLoad?.();
+    this.node?.port.postMessage({ type: "practiceTransport", data: { action: "stop" } });
+    this.synth?.destroy();
+    this.synth = null;
+    this.node = null;
   }
 }
